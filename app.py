@@ -14,6 +14,15 @@ from scout.memory import open_store
 from scout.render import to_markdown
 
 
+STEPS = {
+    "intake": "Request read", "check_clarity": "Request checked", "ask_user": "Answers received",
+    "plan_search": "Search planned", "review_plan": "Plan approved", "fetch_postings": "Postings fetched",
+    "screen_relevance": "Relevant postings picked", "broaden_search": "Too few results, widening the search",
+    "prepare_analysis": "Analysis started", "extract_batch": "Batch of skills extracted",
+    "aggregate_stats": "Figures calculated", "write_brief": "Brief written",
+}
+
+
 def load_secrets():
     """On Streamlit Community Cloud the keys live in st.secrets; the app reads env vars."""
     try:
@@ -33,12 +42,27 @@ def get_graph():
 def advance(value):
     config = {"configurable": {"thread_id": st.session_state.thread_id},
               "max_concurrency": llm_concurrency()}
-    with st.spinner("Working: searching and analysing can take a minute or two..."):
+    result, pauses = {}, None
+    with st.status("Working: this can take a few minutes...", expanded=True) as status:
         try:
-            st.session_state.result = get_graph().invoke(value, config)
+            # stream instead of invoke, so each finished step is shown as it happens
+            for mode, chunk in get_graph().stream(value, config, stream_mode=["updates", "values"]):
+                if mode == "values":
+                    result = chunk
+                    continue
+                for node in chunk:
+                    if node == "__interrupt__":
+                        pauses = chunk[node]
+                    else:
+                        status.write(STEPS.get(node, node))
         except Exception as exc:  # show a message instead of a traceback
+            status.update(label="The run failed", state="error")
             st.error(f"The run failed: {type(exc).__name__}: {exc}")
             st.stop()
+    result = {k: v for k, v in result.items() if k != "__interrupt__"}
+    if pauses:
+        result["__interrupt__"] = pauses
+    st.session_state.result = result
     st.rerun()
 
 
@@ -96,6 +120,8 @@ elif result and "brief" in result:
     brief = result["brief"]
     outlook = brief["hiring_outlook"]
     st.metric("Hiring outlook", outlook["rating"])
+    for warning in brief["run_notes"]["warnings"]:
+        st.warning(warning)
     markdown = to_markdown(brief)
     st.markdown(markdown)
     left, right = st.columns(2)

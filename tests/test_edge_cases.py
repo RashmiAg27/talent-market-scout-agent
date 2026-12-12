@@ -5,12 +5,13 @@ from langchain_core.messages import AIMessage
 from langgraph.types import Command
 from streamlit.testing.v1 import AppTest
 
-from scout.adzuna import AdzunaClient, AdzunaError
+from scout.adzuna import AdzunaClient, AdzunaError, public_url
 from scout.graph import build_graph
 from scout.llm import LLMError, ScoutLLM, pick_fallback, pick_provider
 from scout.memory import open_store
 from scout.render import save_run, to_markdown
 from scout.schemas import BriefNarrative, ClarityCheck
+from scout.skills import canonical
 from tests.fakes import FakeClient, FakeLLM, posting
 
 
@@ -254,3 +255,23 @@ def test_one_tool_call_per_turn_still_covers_every_title():
     client = FakeClient([posting(i) for i in range(40)])
     build_graph(llm, client).invoke(REQUEST, config("one-at-a-time"))
     assert [c["title"] for c in client.calls] == ["a", "b", "c", "d", "e"]
+
+
+def test_daily_quota_is_not_retried():
+    waits = []
+    model = Model(RuntimeError("429 GenerateRequestsPerDayPerProjectPerModel-FreeTier"))
+    with pytest.raises(LLMError):
+        ScoutLLM(model, sleep=waits.append).structured(ClarityCheck, "s", "u")
+    assert model.calls == 1 and waits == []
+
+
+def test_application_id_is_removed_from_links():
+    base = "https://www.adzuna.in/details/1"
+    assert public_url(f"{base}?utm_medium=api&utm_source=abc123") == f"{base}?utm_medium=api"
+    assert public_url(f"{base}?utm_source=abc123") == base
+    assert public_url(f"{base}?utm_source=abc123&v=2") == f"{base}?v=2"
+
+
+def test_dot_net_keeps_its_name():
+    assert canonical(".NET") == ".NET" and canonical("dotnet") == ".NET"
+    assert canonical("Python.") == "Python"

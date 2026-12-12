@@ -25,6 +25,8 @@ Fill in `.env`:
 - `GROQ_API_KEY` for Groq (`openai/gpt-oss-120b`), the fallback
 
 One LLM key is enough to run; with both, a failed or rate-limited Gemini call goes to Groq.
+Set both: a run makes about 10 model calls, and Gemini's free tier for this model allowed only 20 a
+day when tested.
 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_CONCURRENCY` and `LLM_BATCH_SIZE` override
 the defaults. On a tight free tier set `LLM_CONCURRENCY=1` and, if requests are rejected as too
 large, `LLM_BATCH_SIZE=20`.

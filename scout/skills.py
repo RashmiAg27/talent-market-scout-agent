@@ -27,7 +27,7 @@ _LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases
 
 
 def _key(skill: str) -> str:
-    text = re.sub(r"\s+", " ", skill.lower()).strip(" .,:;")
+    text = re.sub(r"\s+", " ", skill.lower()).strip(" ,:;").rstrip(".")
     return re.sub(r"\s+skills?$", "", text)
 
 
@@ -35,7 +35,7 @@ def canonical(skill: str) -> str:
     key = _key(skill)
     if key in _LOOKUP:
         return _LOOKUP[key]
-    name = skill.strip(" .,:;")
+    name = skill.strip(" ,:;").rstrip(".")
     return name.upper() if len(key) <= 3 else re.sub(r"(?i)\s+skills?$", "", name)
 
 

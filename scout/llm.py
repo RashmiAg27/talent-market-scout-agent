@@ -26,7 +26,7 @@ class ScoutLLM:
         """Return an instance of `schema`, or raise LLMError. json_schema mode uses the
         provider's own schema enforcement instead of relying on a tool call."""
         messages = [SystemMessage(system), HumanMessage(user)]
-        problem = "no response"
+        problem, daily_limit = "no response", False
         for position, model in enumerate(self.models):
             has_fallback = position + 1 < len(self.models)
             runnable = model.with_structured_output(schema, method="json_schema")
@@ -38,9 +38,10 @@ class ScoutLLM:
                     problem = "model returned no structured output"
                 except Exception as exc:  # malformed output, rate limit, network...
                     problem = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    daily_limit = "perday" in str(exc).lower()
                 rate_limited = any(sign in problem.lower() for sign in RATE_LIMIT_SIGNS)
-                if rate_limited and has_fallback:
-                    break  # switch provider now instead of waiting out the quota
+                if daily_limit or (rate_limited and has_fallback):
+                    break  # move on now: waiting a few seconds cannot restore the quota
                 if attempt + 1 < self.attempts:
                     self.sleep((20 if rate_limited else 2) * (attempt + 1))
         raise LLMError(problem)

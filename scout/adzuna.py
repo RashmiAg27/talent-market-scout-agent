@@ -27,6 +27,11 @@ def _clean(text: str) -> str:
     return re.sub(r"<[^>]+>", "", text or "").strip()
 
 
+def public_url(url: str) -> str:
+    """Adzuna adds the caller's application id to every link as utm_source; drop it."""
+    return re.sub(r"(?<=[?&])utm_source=[^&]*&?", "", url or "").rstrip("?&")
+
+
 def to_posting(raw: dict) -> dict:
     return {
         "id": str(raw.get("id", "")),
@@ -35,7 +40,7 @@ def to_posting(raw: dict) -> dict:
         "location": (raw.get("location") or {}).get("display_name") or "",
         "description": _clean(raw.get("description")),
         "created": raw.get("created") or "",
-        "url": raw.get("redirect_url") or "",
+        "url": public_url(raw.get("redirect_url")),
         "salary_min": raw.get("salary_min"),
         "salary_max": raw.get("salary_max"),
         "salary_is_predicted": str(raw.get("salary_is_predicted", "0")) == "1",
