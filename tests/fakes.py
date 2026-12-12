@@ -1,9 +1,11 @@
 """Offline stand-ins for the LLM and the Adzuna API, so tests need no keys."""
+import json
 from datetime import datetime, timedelta, timezone
 
 from langchain_core.messages import AIMessage
 
-from scout.schemas import ClarityCheck, SearchPlan
+from scout.schemas import (BatchExtraction, BriefNarrative, ClarityCheck, PostingSkills,
+                           RelevanceResult, SearchPlan)
 
 
 def posting(i: int, **overrides) -> dict:
@@ -26,7 +28,7 @@ class FakeClient:
     def search(self, country, title, where="", max_days_old=30, pages=1):
         self.calls.append({"country": country, "title": title, "where": where,
                            "max_days_old": max_days_old, "pages": pages})
-        return {"postings": self.postings[: pages * 50], "count": len(self.postings)}
+        return {"postings": self.postings[: pages * 50], "count": len(self.postings), "error": None}
 
 
 class FakeToolModel:
@@ -55,6 +57,16 @@ class FakeLLM:
                 country_code="in", questions=[] if (self.clear or answered) else ["Which city?"])
         if schema is SearchPlan:
             return SearchPlan(title_variants=["data analyst"], where="Bangalore")
+        if schema is RelevanceResult:
+            return RelevanceResult(relevant_numbers=[int(n) for n in json.loads(user)["titles"]])
+        if schema is BatchExtraction:
+            return BatchExtraction(postings=[
+                PostingSkills(number=int(n), skills=["SQL", "sql", "Python", "Kafka"])
+                for n in json.loads(user)])
+        if schema is BriefNarrative:
+            return BriefNarrative(summary="Demand is visible.", outlook_reason="Several employers are hiring.",
+                                  suggested_title="Data Analyst", title_rationale="Most common title.",
+                                  lead_skills=["SQL", "Invented Skill"])
         raise AssertionError(f"unexpected schema {schema.__name__}")
 
     def with_tools(self, tools):

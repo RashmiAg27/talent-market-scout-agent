@@ -36,7 +36,8 @@ def make_fetch_postings(llm, search_tool):
     def fetch_postings(state):
         plan, country = state["search_plan"], state["country"]
         if country not in COUNTRIES:
-            return {"postings": [], "warnings": [f"No job data available for country '{country}'."]}
+            return {"postings": [], "country_supported": False,
+                    "warnings": [f"No job data available for country '{country}'."]}
 
         found = {"postings": list(state.get("postings", []))}
         logs, warnings = [], []

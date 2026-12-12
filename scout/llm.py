@@ -1,5 +1,7 @@
-"""Thin wrapper around a LangChain chat model: structured output and tool binding."""
+"""Thin wrapper around a LangChain chat model: structured output, tool binding,
+retries on bad output and an optional fallback model."""
 import os
+import time
 
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -12,23 +14,34 @@ class LLMError(RuntimeError):
 
 
 class ScoutLLM:
-    def __init__(self, model):
-        self.model = model
+    def __init__(self, model, fallback=None, attempts: int = 3, sleep=time.sleep):
+        self.models = [m for m in (model, fallback) if m is not None]
+        self.attempts = attempts
+        self.sleep = sleep
 
     def structured(self, schema, system: str, user: str):
-        """Return an instance of `schema`. json_schema mode works across providers and,
-        unlike forced tool calling, is widely accepted."""
-        runnable = self.model.with_structured_output(schema, method="json_schema")
-        try:
-            result = runnable.invoke([SystemMessage(system), HumanMessage(user)])
-        except Exception as exc:
-            raise LLMError(f"{type(exc).__name__}: {str(exc)[:300]}") from exc
-        if result is None:
-            raise LLMError("model returned no structured output")
-        return result
+        """Return an instance of `schema`, or raise LLMError. json_schema mode works
+        across providers and, unlike forced tool calling, is widely accepted."""
+        messages = [SystemMessage(system), HumanMessage(user)]
+        problem = "no response"
+        for model in self.models:
+            runnable = model.with_structured_output(schema, method="json_schema")
+            for attempt in range(self.attempts):
+                try:
+                    result = runnable.invoke(messages)
+                    if result is not None:
+                        return result
+                    problem = "model returned no structured output"
+                except Exception as exc:  # malformed output, rate limit, network...
+                    problem = f"{type(exc).__name__}: {str(exc)[:200]}"
+                if attempt + 1 < self.attempts:
+                    rate_limited = "429" in problem or "rate" in problem.lower()
+                    self.sleep((20 if rate_limited else 2) * (attempt + 1))
+        raise LLMError(problem)
 
     def with_tools(self, tools):
-        return self.model.bind_tools(tools)
+        first, *rest = [m.bind_tools(tools) for m in self.models]
+        return first.with_fallbacks(rest) if rest else first
 
 
 def pick_provider() -> str:
@@ -52,4 +65,5 @@ def make_chat_model(model_name: str | None = None):
 
 
 def default_llm() -> ScoutLLM:
-    return ScoutLLM(make_chat_model())
+    fallback = os.getenv("LLM_FALLBACK_MODEL")
+    return ScoutLLM(make_chat_model(), make_chat_model(fallback) if fallback else None)

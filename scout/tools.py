@@ -31,6 +31,8 @@ def make_search_tool(client):
             return f"Search failed: {exc}", {"postings": [], "log": log}
         postings = result["postings"]
         log |= {"count": result["count"], "returned": len(postings)}
+        if result.get("error"):
+            log["error"] = result["error"]
         samples = "; ".join(sorted({p["title"] for p in postings[:15]})[:6])
         content = (f"{len(postings)} postings returned (the board reports {result['count']} matches). "
                    f"Sample titles: {samples or 'none'}")

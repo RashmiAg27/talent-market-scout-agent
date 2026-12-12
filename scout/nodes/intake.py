@@ -8,4 +8,5 @@ def intake(state):
     update["country"] = update["country"].lower()
     update["clarify_rounds"] = 0
     update["clarifying_qa"] = []
+    update["retry_count"] = 0
     return update
