@@ -10,17 +10,15 @@ def make_search_tool(client):
     @tool(response_format="content_and_artifact")
     def search_jobs(
         title: str,
-        where: str = "",
-        max_days_old: int = 30,
         pages: int = 2,
+        where: Annotated[str, InjectedToolArg] = "",
+        max_days_old: Annotated[int, InjectedToolArg] = 30,
         country: Annotated[str, InjectedToolArg] = "gb",
     ) -> tuple[str, dict]:
         """Search live job postings by job title.
 
         Args:
             title: job title to match, e.g. "data analyst".
-            where: city or region; empty string searches the whole country.
-            max_days_old: only return ads newer than this many days.
             pages: result pages to read, 50 postings each (1-5).
         """
         log = {"title": title, "where": where, "max_days_old": max_days_old}

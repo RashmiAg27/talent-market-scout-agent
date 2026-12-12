@@ -14,6 +14,8 @@ class AgentState(TypedDict, total=False):
     work_mode: str        # optional: remote | hybrid | on-site
     currency: str         # optional: currency to report pay in
     details: str          # optional free text
+    user_id: str          # whose saved preferences to use
+    approve_plan: bool    # pause for the user to approve the search plan
     country: str          # Adzuna country code, e.g. "in"
     country_supported: bool  # False if Adzuna has no data for the country
 

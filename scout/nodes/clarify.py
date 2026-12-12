@@ -3,7 +3,7 @@ import json
 
 from langgraph.types import interrupt
 
-from scout.config import COUNTRIES, MAX_CLARIFY_ROUNDS
+from scout.config import COUNTRIES, MAX_CLARIFY_ROUNDS, UNKNOWN_ROLE
 from scout.llm import LLMError
 from scout.prompts import CLARITY
 from scout.schemas import ClarityCheck
@@ -44,7 +44,7 @@ def make_check_clarity(llm):
                                f"assumed '{check.role}' in '{check.location}'.")
         return {
             "pending_questions": [],
-            "role": check.role.strip() or state.get("role") or "",
+            "role": check.role.strip() or state.get("role") or UNKNOWN_ROLE,
             "location": check.location.strip() or state.get("location") or "",
             "country": country,
             "assumptions": assumptions,

@@ -23,6 +23,7 @@ or an empty string for the whole country."""
 
 FETCH = """You collect job postings using the search_jobs tool.
 Call it once for each title variant in the plan (you may make several calls in one turn).
+The search area and date range are already set for you.
 Each page holds up to 50 postings; choose pages so the total approaches the target.
 If a title returns very little, you may try a close synonym. When you have enough, or further
 searches add nothing new, reply with the single word DONE."""

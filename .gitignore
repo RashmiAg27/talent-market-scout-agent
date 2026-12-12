@@ -7,3 +7,6 @@ __pycache__/
 outputs/
 # the assessment document must never be committed
 *.pdf
+
+# private interview notes
+docs/DEMO_SCRIPT.md

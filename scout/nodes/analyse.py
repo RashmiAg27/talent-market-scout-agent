@@ -101,6 +101,9 @@ def make_aggregate_stats(rate_provider):
         primary = (plan.get("title_variants") or [state.get("role", "")])[0]
         counts = [e["count"] for e in state.get("search_log", [])
                   if "count" in e and e["title"].lower() == primary.lower()]
+        if not counts:  # the model searched a different wording: use its first search
+            counts = [e["count"] for e in state.get("search_log", []) if "count" in e][:1]
+            primary = next((e["title"] for e in state.get("search_log", []) if "count" in e), primary)
         reported = counts[-1] if counts else 0
         total = len(state.get("postings", []))
         share = len(postings) / total if total else 0

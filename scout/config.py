@@ -14,6 +14,7 @@ COUNTRIES = {
 }
 
 MAX_CLARIFY_ROUNDS = 2     # after this we pick defaults and record the assumption
+UNKNOWN_ROLE = "unspecified role"
 
 # search
 DEFAULT_TARGET = 250       # postings to aim for
