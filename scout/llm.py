@@ -9,6 +9,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from scout.config import PROVIDERS
 
 
+RATE_LIMIT_SIGNS = ("429", "rate limit", "ratelimit", "resource_exhausted", "resourceexhausted", "quota")
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -20,11 +23,12 @@ class ScoutLLM:
         self.sleep = sleep
 
     def structured(self, schema, system: str, user: str):
-        """Return an instance of `schema`, or raise LLMError. json_schema mode works
-        across providers and, unlike forced tool calling, is widely accepted."""
+        """Return an instance of `schema`, or raise LLMError. json_schema mode uses the
+        provider's own schema enforcement instead of relying on a tool call."""
         messages = [SystemMessage(system), HumanMessage(user)]
         problem = "no response"
-        for model in self.models:
+        for position, model in enumerate(self.models):
+            has_fallback = position + 1 < len(self.models)
             runnable = model.with_structured_output(schema, method="json_schema")
             for attempt in range(self.attempts):
                 try:
@@ -34,8 +38,10 @@ class ScoutLLM:
                     problem = "model returned no structured output"
                 except Exception as exc:  # malformed output, rate limit, network...
                     problem = f"{type(exc).__name__}: {str(exc)[:200]}"
+                rate_limited = any(sign in problem.lower() for sign in RATE_LIMIT_SIGNS)
+                if rate_limited and has_fallback:
+                    break  # switch provider now instead of waiting out the quota
                 if attempt + 1 < self.attempts:
-                    rate_limited = "429" in problem or "rate" in problem.lower()
                     self.sleep((20 if rate_limited else 2) * (attempt + 1))
         raise LLMError(problem)
 
@@ -53,17 +59,26 @@ def pick_provider() -> str:
     for provider, (_, key_var) in PROVIDERS.items():
         if os.getenv(key_var):
             return provider
-    raise LLMError("No LLM API key found. Copy .env.example to .env and fill in one key.")
+    raise LLMError("No LLM API key found. Set GOOGLE_API_KEY (and ideally GROQ_API_KEY) in .env.")
 
 
-def make_chat_model(model_name: str | None = None):
-    provider = pick_provider()
-    name = model_name or os.getenv("LLM_MODEL") or PROVIDERS[provider][0]
-    # No temperature: several current models reject it.
-    kwargs = {}
-    return init_chat_model(name, model_provider=provider, **kwargs)
+def pick_fallback(primary: str) -> tuple[str, str] | None:
+    """(provider, model) to use when the main model fails, or None."""
+    model = os.getenv("LLM_FALLBACK_MODEL")
+    for provider, (default, key_var) in PROVIDERS.items():
+        if provider != primary and os.getenv(key_var):
+            return provider, model or default
+    return (primary, model) if model else None
+
+
+def make_chat_model(provider: str, model_name: str):
+    # No temperature: current models work best with their defaults. Few client-side
+    # retries, so that a failing provider hands over to the fallback quickly.
+    return init_chat_model(model_name, model_provider=provider, max_retries=2)
 
 
 def default_llm() -> ScoutLLM:
-    fallback = os.getenv("LLM_FALLBACK_MODEL")
-    return ScoutLLM(make_chat_model(), make_chat_model(fallback) if fallback else None)
+    provider = pick_provider()
+    model = make_chat_model(provider, os.getenv("LLM_MODEL") or PROVIDERS[provider][0])
+    fallback = pick_fallback(provider)
+    return ScoutLLM(model, make_chat_model(*fallback) if fallback else None)

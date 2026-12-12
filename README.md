@@ -21,11 +21,28 @@ copy .env.example .env          # macOS/Linux: cp .env.example .env
 Fill in `.env`:
 
 - `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`, free from <https://developer.adzuna.com>
-- one LLM key: `GOOGLE_API_KEY`, `GROQ_API_KEY` or `OPENAI_API_KEY`
+- `GOOGLE_API_KEY` for Gemini (`gemini-3.8-flash`), the main model
+- `GROQ_API_KEY` for Groq (`openai/gpt-oss-120b`), the fallback
 
-The provider is chosen from whichever key is present. `LLM_PROVIDER`, `LLM_MODEL`,
-`LLM_FALLBACK_MODEL` and `LLM_CONCURRENCY` override the defaults in `scout/config.py`.
-On a tight free tier set `LLM_CONCURRENCY=1`.
+One LLM key is enough to run; with both, a failed or rate-limited Gemini call goes to Groq.
+`LLM_PROVIDER`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_CONCURRENCY` and `LLM_BATCH_SIZE` override
+the defaults. On a tight free tier set `LLM_CONCURRENCY=1` and, if requests are rejected as too
+large, `LLM_BATCH_SIZE=20`.
+
+## Tech stack
+
+Python, LangGraph, LangChain, Pydantic, Gemini with Groq fallback, the Adzuna API, SQLite (LangGraph
+Store) for memory, and Streamlit.
+
+## Deploy on Streamlit Community Cloud
+
+1. Push this repository to GitHub.
+2. At <https://share.streamlit.io>, choose **Create app**, pick the repository, branch `main` and
+   main file `app.py`. Under **Advanced settings** select Python 3.12.
+3. In the **Secrets** box, paste the contents of `.streamlit/secrets.toml.example` with real values.
+
+Every visitor to a public app uses your API quota. Saved preferences live in a SQLite file that is
+lost when the hosted app restarts.
 
 ## Run
 
@@ -109,7 +126,8 @@ to example ads. The model's prose is rejected if it contains a number that is no
 | 429, 5xx, timeout | 4 attempts with backoff; calls are spaced 2.5 s apart |
 | A later result page fails | earlier pages are kept and the failure is noted |
 | Bad Adzuna key | no retries; the brief says no data was retrieved |
-| Malformed LLM output | 3 attempts, then the optional fallback model, then a code fallback |
+| Malformed LLM output | 3 attempts, then the fallback model, then a code fallback |
+| LLM rate limit or quota | switch to the fallback model straight away |
 | A skill batch fails | the other batches are used and a warning is added |
 | Vague answers | at most 2 rounds, then a default recorded as an assumption |
 

@@ -44,7 +44,7 @@ def make_fetch_postings(llm, search_tool):
                     "warnings": [f"No job data available for country '{country}'."]}
 
         found = {"postings": list(state.get("postings", []))}
-        logs, warnings = [], []
+        logs, warnings, model_failed = [], [], False
 
         def run(call) -> ToolMessage:
             # The model picks titles and pages. Area, dates and country always come from
@@ -77,12 +77,15 @@ def make_fetch_postings(llm, search_tool):
                 if len(found["postings"]) >= plan["target_postings"] or len(logs) >= MAX_TOOL_CALLS:
                     break
         except Exception as exc:
+            model_failed = True
             warnings.append(f"Model-driven search failed ({type(exc).__name__}).")
 
-        if not logs:  # the model never called the tool: run the plan ourselves
-            warnings.append("Ran the search plan directly because the model made no tool call.")
+        if model_failed or not logs:  # run whatever part of the plan is still missing
+            warnings.append("Ran the remaining search plan directly, without the model.")
             pages = -(-plan["target_postings"] // (50 * len(plan["title_variants"])))
-            for i, title in enumerate(plan["title_variants"]):
+            searched = {entry["title"].lower() for entry in logs}
+            missing = [t for t in plan["title_variants"] if t.lower() not in searched]
+            for i, title in enumerate(missing):
                 run({"name": search_tool.name, "id": f"direct-{i}", "type": "tool_call",
                      "args": {"title": title, "pages": pages}})
 

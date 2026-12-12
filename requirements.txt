@@ -4,7 +4,6 @@ langchain>=1.6,<2
 langchain-core>=1.9,<2
 langchain-google-genai>=4.6
 langchain-groq>=1.2
-langchain-openai>=1.8
 pydantic>=2.11
 requests>=2.32
 python-dotenv>=1.0

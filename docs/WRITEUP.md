@@ -14,6 +14,8 @@ screen relevance ⇄ broaden → parallel skill extraction → statistics → br
   title screen runs before it. Judging titles rather than every ad keeps a retry inexpensive.
 - **Bounded autonomy.** The model chooses titles and page counts; area and date range are injected
   from the plan, so it cannot drift to a different market. Broadening is a fixed two-step ladder.
+- **Two providers.** Gemini is the main model and Groq takes over on errors or quota limits, behind one
+  small wrapper, so no node knows which one answered.
 
 ## Human-in-the-loop
 `check_clarity` only *decides* whether to ask; `ask_user` only *pauses*. This matters because a node
@@ -44,4 +46,4 @@ optional second pause lets the user edit the search plan before any API quota is
 2. Calibrate the outlook against time-to-fill data from past campaigns, per market.
 3. Add a second data source, with cross-source deduplication, and full descriptions where terms allow.
 4. A persistent checkpointer so a paused run survives a restart, and response caching to save quota.
-5. Deploy the Streamlit app.
+5. Move preference memory to a hosted database, since the deployed app's disk is not permanent.

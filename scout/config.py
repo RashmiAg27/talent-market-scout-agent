@@ -21,13 +21,15 @@ DEFAULT_TARGET = 250       # postings to aim for
 MAX_TARGET = 300
 DEFAULT_DAYS_OLD = 30
 MAX_DAYS_OLD = 90
-MAX_TOOL_ROUNDS = 3        # model <-> tool turns per fetch
 MAX_TOOL_CALLS = 8         # API searches per fetch (protects the free quota)
+# some models make only one tool call per turn, so allow as many turns as calls
+MAX_TOOL_ROUNDS = MAX_TOOL_CALLS
 MIN_RELEVANT = 30          # fewer relevant postings than this triggers broadening
 MAX_RETRIES = 2            # broaden at most twice
 
 # analysis
-BATCH_SIZE = 40            # postings per skill-extraction call
+# postings per skill-extraction call; lower it if a free tier rejects large requests
+BATCH_SIZE = int(os.getenv("LLM_BATCH_SIZE") or 40)
 TITLE_BATCH = 150          # titles per relevance-screening call
 
 # Confidence: at n=30 a proportion is within about +/-18 points (95%), and medians and
@@ -46,11 +48,11 @@ AGEING_SHARE = 0.60
 COMPETITIVE_OPEN_ADS = 150
 COMPETITIVE_EMPLOYERS = 30
 
-# provider -> (default model, API key variable)
+# provider -> (default model, API key variable). Order matters: the first provider with
+# a key is the main model and the next one with a key is the fallback.
 PROVIDERS = {
-    "google_genai": ("gemini-flash-latest", "GOOGLE_API_KEY"),
+    "google_genai": ("gemini-3.8-flash", "GOOGLE_API_KEY"),
     "groq": ("openai/gpt-oss-120b", "GROQ_API_KEY"),
-    "openai": ("gpt-4.1-mini", "OPENAI_API_KEY"),
 }
 
 

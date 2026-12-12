@@ -1,5 +1,6 @@
 """Small web UI that handles both pauses: streamlit run app.py"""
 import json
+import os
 import uuid
 
 import streamlit as st
@@ -11,6 +12,16 @@ from scout.graph import build_graph
 from scout.llm import LLMError, default_llm
 from scout.memory import open_store
 from scout.render import to_markdown
+
+
+def load_secrets():
+    """On Streamlit Community Cloud the keys live in st.secrets; the app reads env vars."""
+    try:
+        for name, value in st.secrets.items():
+            if isinstance(value, str) and value:
+                os.environ.setdefault(name, value)
+    except FileNotFoundError:  # running locally with .env instead
+        pass
 
 
 @st.cache_resource
@@ -33,6 +44,7 @@ def advance(value):
 
 st.set_page_config(page_title="Talent Market Scout", page_icon="🔎")
 st.title("Talent Market Scout")
+load_secrets()
 
 try:
     get_graph()
@@ -47,14 +59,18 @@ with st.form("request"):
     seniority = left.selectbox("Seniority", ["", "junior", "mid", "senior", "lead"])
     work_mode = middle.selectbox("Work mode", ["", "remote", "hybrid", "on-site"])
     currency = right.text_input("Currency (optional)", placeholder="USD")
+    name = st.text_input("Your name (optional, to remember your currency)")
     approve_plan = st.checkbox("Let me approve the search plan before fetching")
     if st.form_submit_button("Scout the market"):
         if not (role.strip() and location.strip()):
             st.warning("Enter both a role and a location.")
         else:
             st.session_state.thread_id = str(uuid.uuid4())
+            # without a name, preferences stay private to this browser session
+            session_user = st.session_state.setdefault("anonymous_id", str(uuid.uuid4()))
             advance({"role": role, "location": location, "seniority": seniority,
-                     "work_mode": work_mode, "currency": currency, "approve_plan": approve_plan})
+                     "work_mode": work_mode, "currency": currency, "approve_plan": approve_plan,
+                     "user_id": name.strip().lower() or session_user})
 
 result = st.session_state.get("result")
 if result and "__interrupt__" in result:

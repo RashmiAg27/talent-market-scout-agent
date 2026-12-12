@@ -1,12 +1,13 @@
 """The failure cases the assessment lists, run offline."""
 import pytest
 import requests
+from langchain_core.messages import AIMessage
 from langgraph.types import Command
 from streamlit.testing.v1 import AppTest
 
 from scout.adzuna import AdzunaClient, AdzunaError
 from scout.graph import build_graph
-from scout.llm import LLMError, ScoutLLM
+from scout.llm import LLMError, ScoutLLM, pick_fallback, pick_provider
 from scout.memory import open_store
 from scout.render import save_run, to_markdown
 from scout.schemas import BriefNarrative, ClarityCheck
@@ -202,3 +203,54 @@ def test_web_ui_handles_the_pause(monkeypatch, tmp_path):
     next(b for b in app.button if b.label == "Continue").click().run()
     assert app.metric[0].value == "Favourable"
     assert not app.exception
+
+
+# ---- Gemini -> Groq fallback ----------------------------------------------
+
+class Model:
+    def __init__(self, outcome):
+        self.outcome, self.calls = outcome, 0
+
+    def with_structured_output(self, schema, method):
+        return self
+
+    def invoke(self, messages):
+        self.calls += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+def test_rate_limit_switches_to_the_fallback_without_waiting():
+    waits = []
+    main, backup = Model(RuntimeError("429 RESOURCE_EXHAUSTED")), Model("answer")
+    llm = ScoutLLM(main, backup, sleep=waits.append)
+    assert llm.structured(ClarityCheck, "s", "u") == "answer"
+    assert (main.calls, backup.calls, waits) == (1, 1, [])
+
+
+def test_groq_is_the_fallback_when_both_keys_are_set(monkeypatch):
+    for name in ("LLM_PROVIDER", "LLM_FALLBACK_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GOOGLE_API_KEY", "x")
+    monkeypatch.setenv("GROQ_API_KEY", "y")
+    assert pick_provider() == "google_genai"
+    assert pick_fallback("google_genai") == ("groq", "openai/gpt-oss-120b")
+
+
+def test_one_tool_call_per_turn_still_covers_every_title():
+    class OneAtATime:
+        def __init__(self):
+            self.titles = ["a", "b", "c", "d", "e"]
+
+        def invoke(self, messages):
+            if not self.titles:
+                return AIMessage("DONE")
+            title = self.titles.pop(0)
+            return AIMessage("", tool_calls=[{"name": "search_jobs", "id": title, "args": {"title": title}}])
+
+    llm = FakeLLM()
+    llm.with_tools = lambda tools: OneAtATime()
+    client = FakeClient([posting(i) for i in range(40)])
+    build_graph(llm, client).invoke(REQUEST, config("one-at-a-time"))
+    assert [c["title"] for c in client.calls] == ["a", "b", "c", "d", "e"]
