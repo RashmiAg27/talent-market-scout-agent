@@ -58,7 +58,7 @@ load_dotenv()
 
 # Gemini is the main model and Groq is the fallback. A model is only created when its key
 # is present, so importing this file never crashes on a missing key.
-model = (ChatGoogleGenerativeAI(model=os.getenv("GEMINI_MODEL") or "gemini-3.8-flash", max_retries=2)
+model = (ChatGoogleGenerativeAI(model=os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite", max_retries=2)
          if os.getenv("GOOGLE_API_KEY") else None)
 fallback_model = (ChatGroq(model=os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b", max_retries=2)
                   if os.getenv("GROQ_API_KEY") else None)

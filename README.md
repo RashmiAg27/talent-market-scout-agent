@@ -21,12 +21,13 @@ copy .env.example .env          # macOS/Linux: cp .env.example .env
 Fill in `.env`:
 
 - `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`, free from <https://developer.adzuna.com>
-- `GOOGLE_API_KEY` for Gemini (`gemini-3.8-flash`), the main model
+- `GOOGLE_API_KEY` for Gemini (`gemini-3.5-flash-lite`), the main model
 - `GROQ_API_KEY` for Groq (`openai/gpt-oss-120b`), the fallback
 
 One LLM key is enough to run; with both, a failed or rate-limited Gemini call goes to Groq.
-Set both: a run makes about 10 model calls, and Gemini's free tier for this model allowed only 20 a
-day when tested. `GEMINI_MODEL` and `GROQ_MODEL` override the model names.
+Set both: a run makes about 10 model calls and free tiers have daily limits. The lighter Gemini
+model is the default because `gemini-3.8-flash` took about 50 seconds a call when tested.
+`GEMINI_MODEL` and `GROQ_MODEL` override the model names.
 
 ## Tech stack
 
