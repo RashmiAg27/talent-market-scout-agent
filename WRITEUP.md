@@ -1,7 +1,7 @@
 # Talent Market Scout Agent: write-up
 
 ## Architecture
-A LangGraph `StateGraph`: intake → clarity check ⇄ ask user → plan → (approve plan) → fetch →
+A LangGraph `StateGraph`: intake → clarity check ⇄ ask user → plan → (approve plan) → fetch ⇄ tools → collect →
 screen relevance ⇄ broaden → parallel skill extraction → statistics → brief.
 
 - **The LLM reads and writes; Python calculates.** The model judges ambiguity, plans titles, calls
@@ -12,15 +12,16 @@ screen relevance ⇄ broaden → parallel skill extraction → statistics → br
   parallel batches merge.
 - **Both routing decisions are conditional edges.** "Enough?" counts *relevant* postings, so a cheap
   title screen runs before it. Judging titles rather than every ad keeps a retry inexpensive.
-- **Bounded autonomy.** The model chooses titles and page counts; area and date range are injected
-  from the plan, so it cannot drift to a different market. Broadening is a fixed two-step ladder.
-- **Two providers.** Gemini is the main model and Groq takes over on errors or quota limits, behind one
-  small wrapper, so no node knows which one answered.
+- **Bounded autonomy.** Search is a tool-calling loop (`bind_tools` + `ToolNode`). The model chooses
+  titles and page counts; area and date range are read from the state, so it cannot drift to a
+  different market. Calls are capped at 8, and broadening is a fixed two-step ladder.
+- **Two providers.** Gemini is the main model and Groq takes over on errors or quota limits, using
+  LangChain's `with_fallbacks`, so no node knows which one answered.
 
 ## Human-in-the-loop
 `check_clarity` only *decides* whether to ask; `ask_user` only *pauses*. This matters because a node
 re-runs from its first line on resume: keeping `interrupt()` in its own node, before any side effect,
-means the clarity LLM call is not repeated by the pause itself. A `MemorySaver` holds the state per
+means the clarity LLM call is not repeated by the pause itself. An `InMemorySaver` holds the state per
 `thread_id`, and `Command(resume=answers)` on the same thread continues from there. The answers go
 back through the clarity check, at most twice, after which a default is chosen and recorded. An
 optional second pause lets the user edit the search plan before any API quota is spent.
@@ -38,8 +39,9 @@ optional second pause lets the user edit the search plan before any API quota is
 - **Title screening** can keep a wrong role or drop an oddly worded right one.
 - **The grounding check** removes invented skills but may also drop a valid paraphrase. The number
   guard checks that figures exist in the facts, not that the sentence uses them correctly.
-- **Testing** of the graph and edge cases is offline, with a fake model and fake API. It shows the
-  control flow works, not that any given model extracts well.
+- **No automated test suite ships with the repository.** The routing and edge cases were checked
+  with stand-in models and a stand-in API. That shows the control flow works, not that any given
+  model extracts well.
 
 ## What's next
 1. A labelled set of 100 ads to measure relevance and skill precision and recall per model.

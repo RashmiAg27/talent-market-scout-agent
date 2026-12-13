@@ -26,40 +26,50 @@ Fill in `.env`:
 
 One LLM key is enough to run; with both, a failed or rate-limited Gemini call goes to Groq.
 Set both: a run makes about 10 model calls, and Gemini's free tier for this model allowed only 20 a
-day when tested.
-`LLM_PROVIDER`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_CONCURRENCY` and `LLM_BATCH_SIZE` override
-the defaults. On a tight free tier set `LLM_CONCURRENCY=1` and, if requests are rejected as too
-large, `LLM_BATCH_SIZE=20`.
+day when tested. `GEMINI_MODEL` and `GROQ_MODEL` override the model names.
 
 ## Tech stack
 
 Python, LangGraph, LangChain, Pydantic, Gemini with Groq fallback, the Adzuna API, SQLite (LangGraph
 Store) for memory, and Streamlit.
 
-## Deploy on Streamlit Community Cloud
-
-1. Push this repository to GitHub.
-2. At <https://share.streamlit.io>, choose **Create app**, pick the repository, branch `main` and
-   main file `app.py`. Under **Advanced settings** select Python 3.12.
-3. In the **Secrets** box, paste the contents of `.streamlit/secrets.toml.example` with real values.
-
-Every visitor to a public app uses your API quota. Saved preferences live in a SQLite file that is
-lost when the hosted app restarts.
-
 ## Run
 
 ```bash
-python cli.py "Data Analyst" "Bangalore"
-python cli.py "Engineer" "Texas"                      # pauses to ask questions
-python cli.py "Nurse" "Leeds" --approve-plan          # also pauses on the search plan
-python cli.py "Data Analyst" "Pune" --currency USD    # remembered for next time
-python cli.py "Data Analyst" "Bangalore" --save samples/clear
-streamlit run app.py                                  # web UI
-pytest                                                # offline, no keys needed
+streamlit run streamlit_frontend.py                      # web UI
+python backend.py "Data Analyst" "Bangalore"             # terminal
+python backend.py "Engineer" "Texas"                     # pauses to ask questions
+python backend.py "Nurse" "Leeds" --approve-plan         # also pauses on the search plan
+python backend.py "Data Analyst" "Pune" --currency USD   # remembered for next time
 ```
 
 Other options: `--seniority`, `--work-mode`, `--country`, `--details`, `--user`
 (`--currency local` forgets a saved currency).
+
+The two sample runs in [`samples/`](samples/) were saved like this. Each folder holds `brief.json`,
+`brief.md`, `questions.json` (the questions asked and answers given) and `postings.csv`.
+
+```bash
+python backend.py "Data Analyst" "Bangalore" --save samples/clear_data_analyst_bangalore
+python backend.py "Engineer" "Texas" --save samples/ambiguous_engineer_texas
+```
+
+## Deploy on Streamlit Community Cloud
+
+1. Push this repository to GitHub.
+2. At <https://share.streamlit.io>, choose **Create app**, pick the repository, branch `main` and
+   main file `streamlit_frontend.py`. Under **Advanced settings** select Python 3.12.
+3. In the **Secrets** box, paste these with real values:
+
+```toml
+ADZUNA_APP_ID = ""
+ADZUNA_APP_KEY = ""
+GOOGLE_API_KEY = ""
+GROQ_API_KEY = ""
+```
+
+Every visitor to a public app uses your API quota. Saved preferences live in a SQLite file that is
+lost when the hosted app restarts.
 
 ## How it works
 
@@ -70,7 +80,11 @@ graph TD
     check_clarity -. clear .-> plan_search
     plan_search -. approve-plan .-> review_plan --> fetch_postings
     plan_search -.-> fetch_postings
-    fetch_postings --> screen_relevance
+    fetch_postings -. tool calls .-> tools
+    tools -. need more .-> fetch_postings
+    fetch_postings -. done .-> collect_postings
+    tools -. target or budget reached .-> collect_postings
+    collect_postings --> screen_relevance
     screen_relevance -. "too few (max 2 retries)" .-> broaden_search --> fetch_postings
     screen_relevance -. enough or retries used .-> prepare_analysis
     prepare_analysis -. "Send, one per 40 postings" .-> extract_batch --> aggregate_stats
@@ -85,18 +99,20 @@ graph TD
 | `ask_user` | nothing | `interrupt()`, record answers |
 | `plan_search` | title variants, location, fallbacks | clamp dates and targets |
 | `review_plan` | nothing | second `interrupt()` (optional) |
-| `fetch_postings` | **calls the `search_jobs` tool** | fix area and dates from the plan, dedupe |
+| `fetch_postings` | **decides which `search_jobs` calls to make** | note if the model fails |
+| `tools` | nothing | `ToolNode` runs the searches; area and dates come from the state |
+| `collect_postings` | nothing | dedupe, run missed searches if the model failed |
 | `screen_relevance` | which titles are this role? | keyword fallback |
 | `broaden_search` | nothing | fixed widening ladder |
 | `extract_batch` | skills per posting | drop skills absent from the ad text |
 | `aggregate_stats` | nothing | demand, pay, skills, currency |
 | `write_brief` | summary, title, lead skills, wording | insights, confidence, outlook, number check |
 
-State is a `TypedDict` documented field by field in [`scout/state.py`](scout/state.py).
+State is a `TypedDict` documented field by field under STEP 4 in [`backend.py`](backend.py).
 
 ## Rules behind the judgements
 
-All thresholds live in [`scout/config.py`](scout/config.py).
+All thresholds are under STEP 2 in [`backend.py`](backend.py).
 
 **Confidence** starts from the number of postings behind the insight: High at 30 or more, Medium at
 10 to 29, Low under 10. At 30 a proportion is within about ±18 points (95%) and quartiles are
@@ -128,7 +144,7 @@ to example ads. The model's prose is rejected if it contains a number that is no
 | 429, 5xx, timeout | 4 attempts with backoff; calls are spaced 2.5 s apart |
 | A later result page fails | earlier pages are kept and the failure is noted |
 | Bad Adzuna key | no retries; the brief says no data was retrieved |
-| Malformed LLM output | 3 attempts, then the fallback model, then a code fallback |
+| Malformed LLM output | fallback model, one more round, then a code fallback |
 | LLM rate limit or quota | switch to the fallback model straight away |
 | A skill batch fails | the other batches are used and a warning is added |
 | Vague answers | at most 2 rounds, then a default recorded as an assumption |
@@ -148,14 +164,11 @@ to example ads. The model's prose is rejected if it contains a number that is no
 ## Layout
 
 ```
-cli.py, app.py        entry points
-scout/graph.py        wiring and routing
-scout/nodes/          one module per stage
-scout/adzuna.py       API client; scout/tools.py wraps it as a LangChain tool
-scout/salary.py, skills.py, stats.py, rules.py     all numbers and judgements
-scout/schemas.py, prompts.py                       structured output and prompts
-tests/                offline tests with a fake LLM and fake API
-docs/                 write-up
+backend.py               the LangGraph agent, in 8 steps: imports, models, schemas, state,
+                         nodes and tool, routers, graph, terminal run
+streamlit_frontend.py    web UI for the two pauses and the brief
+samples/                 two saved runs
+WRITEUP.md               architecture, human-in-the-loop, failure modes, what is next
 ```
 
 Data: [The Adzuna API](https://www.adzuna.co.uk). Adzuna's terms require a written agreement for
