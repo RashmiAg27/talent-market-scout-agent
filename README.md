@@ -77,43 +77,35 @@ lost when the hosted app restarts.
 ```mermaid
 graph TD
     START --> intake --> check_clarity
-    check_clarity -. unclear .-> ask_user -- resume with answers --> check_clarity
+    check_clarity -. unclear .-> ask_user -- resume with answers --> plan_search
     check_clarity -. clear .-> plan_search
     plan_search -. approve-plan .-> review_plan --> fetch_postings
     plan_search -.-> fetch_postings
-    fetch_postings -. tool calls .-> tools
-    tools -. need more .-> fetch_postings
-    fetch_postings -. done .-> collect_postings
-    tools -. target or budget reached .-> collect_postings
-    collect_postings --> screen_relevance
-    screen_relevance -. "too few (max 2 retries)" .-> broaden_search --> fetch_postings
-    screen_relevance -. enough or retries used .-> prepare_analysis
-    prepare_analysis -. "Send, one per 40 postings" .-> extract_batch --> aggregate_stats
-    prepare_analysis -. nothing relevant .-> aggregate_stats
-    aggregate_stats --> write_brief --> END
+    fetch_postings -. "too few (max 2 retries)" .-> broaden_search -- fetch again --> fetch_postings
+    fetch_postings -. "enough, or retries used: Send, one per 40 postings" .-> analyse_batch --> merge_analysis
+    fetch_postings -. nothing relevant .-> merge_analysis
+    merge_analysis --> write_brief --> END
 ```
 
-| Node | Uses the LLM for | Code does |
-|---|---|---|
-| `intake` | nothing | tidy input, load and save preferences (LangGraph Store on SQLite) |
-| `check_clarity` | is it clear? which questions? | cap at 2 rounds, country support check |
-| `ask_user` | nothing | `interrupt()`, record answers |
-| `plan_search` | title variants, location, fallbacks | clamp dates and targets |
-| `review_plan` | nothing | second `interrupt()` (optional) |
-| `fetch_postings` | **decides which `search_jobs` calls to make** | note if the model fails |
-| `tools` | nothing | `ToolNode` runs the searches; area and dates come from the state |
-| `collect_postings` | nothing | dedupe, run missed searches if the model failed |
-| `screen_relevance` | which titles are this role? | keyword fallback |
-| `broaden_search` | nothing | fixed widening ladder |
-| `extract_batch` | skills per posting | drop skills absent from the ad text |
-| `aggregate_stats` | nothing | demand, pay, skills, currency |
-| `write_brief` | summary, title, lead skills, wording | insights, confidence, outlook, number check |
+| Assignment step | Node | Uses the LLM for | Code does |
+|---|---|---|---|
+| 1 Intake | `intake` | nothing | tidy input, load and save preferences (LangGraph Store on SQLite) |
+| 2 Clarify | `check_clarity` | is it clear? which questions? | country support check |
+| 2 Clarify | `ask_user` | nothing | `interrupt()`, record answers |
+| 3 Plan | `plan_search` | role, place, title variants, fallbacks | clamp dates and targets |
+| 3 Plan | `review_plan` | nothing | second `interrupt()` (optional) |
+| 3 Gather | `fetch_postings` | **calls the `search_jobs` tool**; which titles are relevant | dedupe, run missed searches if the model failed |
+| 3 Gather | `broaden_search` | nothing | fixed widening ladder |
+| 4 Analyse | `analyse_batch` | skills per posting | drop skills absent from the ad text |
+| 4 Analyse | `merge_analysis` | nothing | merge batches; demand, pay, skills, currency |
+| 5 Brief | `write_brief` | summary, title, lead skills, wording | insights, confidence, outlook, number check |
 
 State is a `TypedDict` documented field by field under STEP 4 in [`backend.py`](backend.py).
 
 ## Rules behind the judgements
 
-All thresholds are under STEP 2 in [`backend.py`](backend.py).
+The thresholds are at the top of [`analysis.py`](analysis.py); search limits are under STEP 2 in
+[`backend.py`](backend.py).
 
 **Confidence** starts from the number of postings behind the insight: High at 30 or more, Medium at
 10 to 29, Low under 10. At 30 a proportion is within about ±18 points (95%) and quartiles are
@@ -148,7 +140,7 @@ to example ads. The model's prose is rejected if it contains a number that is no
 | Malformed LLM output | fallback model, one more round, then a code fallback |
 | LLM rate limit or quota | switch to the fallback model straight away |
 | A skill batch fails | the other batches are used and a warning is added |
-| Vague answers | at most 2 rounds, then a default recorded as an assumption |
+| Vague answers | asked once; the planner picks the most common choice and records it as an assumption |
 
 ## Known limitations
 
@@ -165,8 +157,10 @@ to example ads. The model's prose is rejected if it contains a number that is no
 ## Layout
 
 ```
-backend.py               the LangGraph agent, in 8 steps: imports, models, schemas, state,
-                         nodes and tool, routers, graph, terminal run
+backend.py               the LangGraph graph: models, state, nodes, routers, wiring, terminal run
+schemas.py               Pydantic schemas and one system prompt per LLM job
+tools.py                 the Adzuna API as a @tool, and exchange rates
+analysis.py              salary, skills, statistics, confidence, outlook, Markdown (no LLM)
 streamlit_frontend.py    web UI for the two pauses and the brief
 samples/                 two saved runs
 WRITEUP.md               architecture, human-in-the-loop, failure modes, what is next

@@ -23,10 +23,9 @@ from backend import run_config, setup_problem, to_markdown, workflow  # noqa: E4
 STEPS = {
     "intake": "Request read", "check_clarity": "Request checked", "ask_user": "Answers received",
     "plan_search": "Search planned", "review_plan": "Plan approved",
-    "fetch_postings": "Model chose the next search", "tools": "Job board searched",
-    "collect_postings": "Postings collected", "screen_relevance": "Relevant postings picked",
-    "broaden_search": "Too few results, widening the search", "prepare_analysis": "Analysis started",
-    "extract_batch": "Batch of skills extracted", "aggregate_stats": "Figures calculated",
+    "fetch_postings": "Postings fetched and duplicates removed",
+    "broaden_search": "Too few results, widening the search",
+    "analyse_batch": "Batch of postings analysed", "merge_analysis": "Figures calculated",
     "write_brief": "Brief written",
 }
 

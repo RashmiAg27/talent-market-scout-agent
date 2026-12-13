@@ -1,0 +1,408 @@
+"""Every number and judgement in the brief, in plain Python. No LLM in this file."""
+import csv
+import json
+import re
+import statistics
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from schemas import Insight
+
+# Confidence: at n=30 a proportion is within about +/-18 points (95%), and medians and
+# quartiles stop jumping around; below n=10 a couple of ads can change the answer.
+HIGH_N = 30
+MEDIUM_N = 10
+MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
+MAX_PAY_SPREAD = 0.60      # ... or if (p75 - p25) / median is wider than this
+MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
+MIN_PAY_FOR_BAND = 5       # no salary band from fewer salaries than this
+
+# Hiring outlook (demand-side signals only)
+HARD_OPEN_ADS = 2000       # this much estimated demand alone means hard to fill
+AGEING_OPEN_ADS = 100      # ... or at least this many ads, mostly older than 14 days
+AGEING_SHARE = 0.60
+COMPETITIVE_OPEN_ADS = 150
+COMPETITIVE_EMPLOYERS = 30
+
+
+# ---- removing duplicates ------------------------------------------------------
+def normalise(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def dedupe(postings: list[dict]) -> list[dict]:
+    """Drop repeats by id, and re-posts of the same title + employer + place."""
+    seen_ids, seen_keys, unique = set(), set(), []
+    for p in postings:
+        key = (normalise(p["title"]), normalise(p["company"]), normalise(p["location"]))
+        if p["id"] in seen_ids or (p["company"] and key in seen_keys):
+            continue
+        seen_ids.add(p["id"])
+        seen_keys.add(key)
+        unique.append(p)
+    return unique
+
+
+# ---- salaries -----------------------------------------------------------------
+# Adzuna gives numbers without a period. A value inside the plausible yearly range is taken
+# as yearly. Otherwise we use a period stated in the ad text, then the size of the number.
+# Values we cannot place are excluded rather than guessed.
+
+# currency: (hourly range, monthly range, yearly range)
+RANGES = {
+    "USD": ((5, 300), (1_000, 14_999), (15_000, 1_000_000)),
+    "GBP": ((5, 300), (1_000, 11_999), (12_000, 800_000)),
+    "EUR": ((5, 300), (1_000, 11_999), (12_000, 800_000)),
+    "CHF": ((10, 300), (2_000, 19_999), (25_000, 1_000_000)),
+    "CAD": ((10, 300), (1_500, 14_999), (20_000, 1_000_000)),
+    "AUD": ((10, 300), (2_000, 19_999), (25_000, 1_000_000)),
+    "NZD": ((10, 300), (2_000, 19_999), (25_000, 1_000_000)),
+    "SGD": ((5, 300), (1_000, 14_999), (15_000, 1_500_000)),
+    "INR": ((50, 3_000), (8_000, 99_999), (100_000, 50_000_000)),
+    "ZAR": ((20, 1_500), (4_000, 79_999), (80_000, 10_000_000)),
+    "PLN": ((15, 400), (3_000, 39_999), (40_000, 3_000_000)),
+    "BRL": ((7, 300), (1_300, 29_999), (30_000, 3_000_000)),
+    "MXN": ((30, 1_500), (5_000, 99_999), (100_000, 10_000_000)),
+}
+PER_YEAR = {"hour": 2080, "day": 260, "week": 52, "month": 12, "year": 1}
+PERIOD_HINTS = {
+    "hour": r"per hour|an hour|/\s?hour|/\s?hr\b|hourly|\bp/h\b",
+    "day": r"per day|a day\b|/\s?day|day rate",
+    "week": r"per week|a week\b|/\s?week",
+    "month": r"per month|a month\b|/\s?month|\bpcm\b",
+}
+
+
+def stated_period(text: str) -> str | None:
+    found = [period for period, pattern in PERIOD_HINTS.items() if re.search(pattern, text.lower())]
+    return found[0] if len(found) == 1 else None
+
+
+def annualise(value: float, currency: str, hint: str | None) -> float | None:
+    hourly, monthly, yearly = RANGES[currency]
+    if value > yearly[1]:
+        return None
+    if value >= yearly[0]:
+        return value
+    if hint:
+        period = hint
+    elif hourly[0] <= value <= hourly[1]:
+        period = "hour"
+    elif monthly[0] <= value <= monthly[1]:
+        period = "month"
+    else:
+        return None
+    result = value * PER_YEAR[period]
+    return result if yearly[0] <= result <= yearly[1] else None
+
+
+def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str]:
+    """(yearly midpoint, status). Status: ok | none | predicted | unusable."""
+    raw = [v for v in (posting.get("salary_min"), posting.get("salary_max")) if v and v > 0]
+    if not raw:
+        return None, "none"
+    if posting.get("salary_is_predicted"):
+        return None, "predicted"  # Adzuna's own estimate, not what the employer offers
+    hint = stated_period(f"{posting.get('title', '')} {posting.get('description', '')}")
+    values = [annualise(v, currency, hint) for v in raw]
+    values = [v for v in values if v is not None]
+    if not values:
+        return None, "unusable"
+    return sum(values) / len(values), "ok"
+
+
+# ---- skills --------------------------------------------------------------
+# canonical name -> spellings that mean the same thing
+ALIASES = {
+    "PostgreSQL": ["postgresql", "postgres", "postgre sql"],
+    "JavaScript": ["javascript", "js", "java script"],
+    "TypeScript": ["typescript", "ts"],
+    "Node.js": ["node.js", "nodejs", "node js", "node"],
+    "React": ["react", "react.js", "reactjs"],
+    "Microsoft Excel": ["excel", "ms excel", "microsoft excel", "advanced excel"],
+    "Power BI": ["power bi", "powerbi", "power-bi"],
+    "Kubernetes": ["kubernetes", "k8s"],
+    "AWS": ["aws", "amazon web services"],
+    "Azure": ["azure", "microsoft azure"],
+    "Google Cloud": ["google cloud", "gcp", "google cloud platform"],
+    "Machine Learning": ["machine learning", "ml"],
+    "Artificial Intelligence": ["artificial intelligence", "ai"],
+    "CI/CD": ["ci/cd", "cicd", "ci cd", "continuous integration"],
+    ".NET": [".net", "dotnet", "dot net"],
+    "Go": ["golang", "go"],
+    "Communication": ["communication", "communicate", "communicating"],
+    "Data Analysis": ["data analysis", "data analytics"],
+}
+ALIAS_LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
+
+
+def skill_key(skill: str) -> str:
+    text = re.sub(r"\s+", " ", skill.lower()).strip(" ,:;").rstrip(".")
+    return re.sub(r"\s+skills?$", "", text)
+
+
+def canonical(skill: str) -> str:
+    key = skill_key(skill)
+    if key in ALIAS_LOOKUP:
+        return ALIAS_LOOKUP[key]
+    name = skill.strip(" ,:;").rstrip(".")
+    return name.upper() if len(key) <= 3 else re.sub(r"(?i)\s+skills?$", "", name)
+
+
+def merge_key(name: str) -> str:
+    """'Power-BI', 'power bi' and 'PowerBI' collapse; 'C', 'C++' and 'C#' do not."""
+    return re.sub(r"[\s\-_./]", "", name.lower())
+
+
+def mentions(term: str, text: str, whole: bool) -> bool:
+    pattern = r"(?<![a-z0-9])" + re.escape(term) + (r"(?![a-z0-9+#])" if whole else "")
+    return re.search(pattern, text) is not None
+
+
+def grounded(skill: str, text: str) -> bool:
+    """True if the ad really mentions this skill. This stops the model from inventing
+    skills that are merely typical for the role."""
+    text = text.lower()
+    spellings = {skill_key(skill), *ALIASES.get(canonical(skill), [])}
+    if any(s and mentions(s, text, whole=True) for s in spellings):
+        return True
+    # allow word-form differences such as "analytical" / "analytics"
+    words = skill_key(skill).split()
+    return bool(words) and all(
+        mentions(w[:6], text, whole=False) if len(w) > 6 else mentions(w, text, whole=True)
+        for w in words)
+
+
+def count_skills(skills_by_posting: dict[str, list[str]]) -> list[dict]:
+    """Count each skill once per posting, most common first."""
+    ids, spellings = defaultdict(set), defaultdict(Counter)
+    for posting_id, skills in skills_by_posting.items():
+        for skill in skills:
+            name = canonical(skill)
+            if not name:
+                continue
+            ids[merge_key(name)].add(posting_id)
+            spellings[merge_key(name)][name] += 1
+    total = len(skills_by_posting)
+    rows = [{"skill": spellings[k].most_common(1)[0][0], "count": len(v),
+             "share": len(v) / total, "posting_ids": sorted(v)} for k, v in ids.items()]
+    return sorted(rows, key=lambda r: (-r["count"], r["skill"].lower()))
+
+
+# ---- statistics ----------------------------------------------------------
+COMPANY_SUFFIXES = r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|gmbh|corp|corporation|co)\b"
+
+
+def employer_key(name: str) -> str:
+    return " ".join(re.sub(COMPANY_SUFFIXES, " ", normalise(name)).split()) or normalise(name)
+
+
+def age_in_days(created: str, now: datetime) -> int | None:
+    try:
+        when = datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max((now - when).days, 0)
+
+
+def demand_stats(postings: list[dict], now: datetime) -> dict:
+    ages = [a for a in (age_in_days(p["created"], now) for p in postings) if a is not None]
+    names, ids, spelling = Counter(), defaultdict(list), {}
+    for p in postings:
+        if p["company"]:
+            key = employer_key(p["company"])
+            spelling.setdefault(key, p["company"])
+            names[key] += 1
+            ids[key].append(p["id"])
+    return {
+        "relevant": len(postings),
+        "dated": len(ages),
+        "median_age_days": statistics.median(ages) if ages else None,
+        "share_last_7_days": sum(a <= 7 for a in ages) / len(ages) if ages else 0.0,
+        "share_older_14_days": sum(a > 14 for a in ages) / len(ages) if ages else 0.0,
+        "distinct_employers": len(names),
+        "top_employers": [{"name": spelling[k], "count": n, "posting_ids": ids[k]}
+                          for k, n in names.most_common(5)],
+    }
+
+
+def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
+    values, ids, statuses = [], [], Counter()
+    for p in postings:
+        value, status = yearly_salary(p, currency)
+        statuses[status] += 1
+        if value is not None:
+            values.append(value * rate)
+            ids.append(p["id"])
+
+    n = len(values)
+    if n >= 2:
+        p25, median, p75 = statistics.quantiles(values, n=4, method="inclusive")
+    elif n == 1:
+        p25 = median = p75 = values[0]
+    else:
+        p25 = median = p75 = None
+    rounded = lambda v: None if v is None else round(v)
+    return {
+        "n_disclosed": n,
+        "disclosure_share": n / len(postings) if postings else 0.0,
+        "p25": rounded(p25), "median": rounded(median), "p75": rounded(p75),
+        "excluded_predicted": statuses["predicted"],
+        "excluded_unusable": statuses["unusable"],
+        "posting_ids": ids,
+    }
+
+
+# ---- confidence, insights and outlook: fixed rules, not model judgement --
+def confidence(n: int, weaknesses: list[str] | None = None) -> tuple[str, str]:
+    """Start from the number of postings, then drop one level per weakness."""
+    base = 2 if n >= HIGH_N else 1 if n >= MEDIUM_N else 0
+    weaknesses = weaknesses or []
+    level = ["Low", "Medium", "High"][max(base - len(weaknesses), 0)]
+    return level, "; ".join([f"{n} postings"] + weaknesses)
+
+
+def money(value: float, currency: str) -> str:
+    return f"{currency} {value:,.0f}"
+
+
+def percent(share: float) -> str:
+    return f"{share:.0%}"
+
+
+def build_insights(stats: dict, urls: dict[str, str], widened: bool) -> list[Insight]:
+    demand, pay, skills = stats["demand"], stats["pay"], stats["skills"]
+    common = ["search area was widened beyond the request"] if widened else []
+    insights = []
+
+    def add(dimension, finding, n, weaknesses=(), ids=()):
+        level, reason = confidence(n, common + list(weaknesses))
+        insights.append(Insight(dimension=dimension, finding=finding, confidence=level,
+                                confidence_reason=reason, postings_count=n,
+                                evidence=[urls[i] for i in list(ids)[:3] if urls.get(i)]))
+
+    # demand
+    n = demand["relevant"]
+    if not n:
+        add("demand", "No relevant postings were found for this search.", 0)
+        return insights
+
+    finding = f"{n} relevant postings were found and analysed."
+    if stats["reported_matches"]:
+        finding += (f" Adzuna reports {stats['reported_matches']:,} ads for the title "
+                    f"'{stats['primary_title']}' in this search area.")
+    add("demand", finding, n)
+
+    if demand["median_age_days"] is not None:
+        add("demand", f"{percent(demand['share_last_7_days'])} of ads were posted in the last 7 days; "
+                      f"the median ad is {demand['median_age_days']:g} days old.", demand["dated"])
+
+    top = demand["top_employers"][:3]
+    if top:
+        listed = ", ".join(f"{e['name']} ({e['count']})" for e in top)
+        add("demand", f"{demand['distinct_employers']} different employers are hiring; "
+                      f"the most active are {listed}.", n, ids=[e["posting_ids"][0] for e in top])
+
+    # compensation
+    currency = stats["currency"]
+    if pay["n_disclosed"]:
+        weak = []
+        if pay["disclosure_share"] < MIN_PAY_SHARE:
+            weak.append(f"only {percent(pay['disclosure_share'])} of ads state pay")
+        if (pay["p75"] - pay["p25"]) / pay["median"] > MAX_PAY_SPREAD:
+            weak.append("salaries vary widely")
+        add("compensation", f"Median advertised pay is {money(pay['median'], currency)} a year; the middle "
+                            f"50% of ads fall between {money(pay['p25'], currency)} and "
+                            f"{money(pay['p75'], currency)}.", pay["n_disclosed"], weak, pay["posting_ids"])
+    add("compensation", f"{percent(pay['disclosure_share'])} of relevant ads ({pay['n_disclosed']} of {n}) "
+                        f"state usable employer pay.", n, ids=pay["posting_ids"])
+
+    # skills
+    analysed = skills["postings_analysed"]
+    for row in skills["top"][:5]:
+        weak = []
+        if row["share"] < MIN_SKILL_SHARE:
+            weak.append(f"mentioned in under {percent(MIN_SKILL_SHARE)} of ads")
+        add("skills", f"{row['skill']} is requested in {percent(row['share'])} of ads "
+                      f"({row['count']} of {analysed}).", row["count"], weak, row["posting_ids"])
+    return insights
+
+
+def hiring_outlook(stats: dict, days_searched: int) -> tuple[str, str]:
+    """(rating, factual reason). Demand-side only: we have no data on candidate supply."""
+    demand = stats["demand"]
+    n, employers = demand["relevant"], demand["distinct_employers"]
+    if n < MEDIUM_N:
+        return "Competitive", (f"Only {n} relevant postings were found, too few to judge the market; "
+                               f"treat this middle rating as a placeholder.")
+    open_ads = stats["estimated_open_ads"]
+    # With a longer date window old ads are expected, so ageing only counts within 30 days.
+    ageing = days_searched <= 30 and demand["share_older_14_days"] >= AGEING_SHARE
+    if open_ads >= HARD_OPEN_ADS or (ageing and open_ads >= AGEING_OPEN_ADS):
+        extra = (f" and {percent(demand['share_older_14_days'])} of ads are over 14 days old"
+                 if ageing else "")
+        return "Hard to fill", f"About {open_ads:,} relevant ads are open{extra}."
+    if open_ads >= COMPETITIVE_OPEN_ADS or employers >= COMPETITIVE_EMPLOYERS:
+        return "Competitive", f"About {open_ads:,} relevant ads are open from {employers} employers in the sample."
+    return "Favourable", f"Demand is modest: about {open_ads:,} relevant ads from {employers} employers."
+
+
+# ---- writing the brief out ------------------------------------------------
+def to_markdown(brief: dict) -> str:
+    rec, outlook, notes = brief["recommendations"], brief["hiring_outlook"], brief["run_notes"]
+    lines = [
+        f"# Talent market brief: {brief['role']} in {brief['location']}",
+        f"*Generated {brief['generated_on']}. Data: {brief['data_source']}*",
+        "", "## Summary", brief["summary"],
+        "", "## Hiring outlook", f"**{outlook['rating']}**: {outlook['reason']}",
+        "", "## Recommendations",
+        f"- **Job title:** {rec['job_title']}. {rec['title_rationale']}",
+        f"- **Salary:** {rec['salary_note']}",
+        f"- **Lead with these skills:** {', '.join(rec['lead_skills']) or 'not enough data'}",
+        "", "## Insights",
+        "| Finding | Confidence | Postings | Examples |", "|---|---|---|---|",
+    ]
+    for i in brief["insights"]:
+        links = " ".join(f"[{n}]({url})" for n, url in enumerate(i["evidence"], 1))
+        finding = i["finding"].replace("|", "/")
+        lines.append(f"| {finding} | {i['confidence']} | {i['postings_count']} | {links} |")
+
+    lines += ["", "## Run notes",
+              f"- Postings fetched (after removing duplicates): {notes['postings_fetched']}",
+              f"- Relevant postings: {notes['postings_relevant']}",
+              f"- Postings analysed for skills: {notes['postings_analysed_for_skills']}",
+              f"- Broadening retries: {notes['broadening_retries']}",
+              "", "**Questions asked**"]
+    lines += [f"- {qa['question']} -> {qa['answer']}" for qa in notes["questions_and_answers"]] or ["- None"]
+    lines += ["", "**Searches run**"]
+    for s in notes["searches"]:
+        outcome = s["error"] if "error" in s and "count" not in s else \
+            f"{s.get('returned', 0)} returned of {s.get('count', 0)} matches"
+        lines.append(f"- '{s['title']}' in '{s['where'] or 'whole country'}', "
+                     f"last {s['max_days_old']} days: {outcome}")
+    lines += ["", "**Assumptions**"] + ([f"- {a}" for a in notes["assumptions"]] or ["- None"])
+    lines += ["", "**Warnings**"] + ([f"- {w}" for w in notes["warnings"]] or ["- None"])
+    return "\n".join(lines) + "\n"
+
+
+def save_run(folder: str | Path, state: dict) -> Path:
+    """Write brief.json, brief.md, questions.json and the postings behind the numbers."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    brief = state["brief"]
+    dump = lambda data: json.dumps(data, indent=2, ensure_ascii=False)
+    (folder / "brief.json").write_text(dump(brief), encoding="utf-8")
+    (folder / "brief.md").write_text(to_markdown(brief), encoding="utf-8")
+    (folder / "questions.json").write_text(dump(state.get("clarifying_qa", [])), encoding="utf-8")
+
+    relevant = set(state.get("relevant_ids", []))
+    columns = ["id", "title", "company", "location", "created", "salary_min", "salary_max",
+               "salary_is_predicted", "url"]
+    with open(folder / "postings.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, columns, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(p for p in state.get("postings", []) if p["id"] in relevant)
+    return folder
