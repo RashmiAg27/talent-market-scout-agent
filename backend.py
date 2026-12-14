@@ -43,7 +43,8 @@ from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows
                       count_skills, dedupe, demand_stats, filter_warnings, grounded, hiring_outlook,
                       key_metrics, money, normalise, pay_stats, recommended_title, salary_band,
                       salary_stats, save_run, short_date, skill_stats, stand_out_tips, title_stats,
-                      to_markdown, filter_note, without_repeats)
+                      to_markdown, filter_note, without_repeats,
+                      short_summary)
 from schemas import (ASK_PROMPT, CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT,
                      NARRATE_PROMPT, PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefAnswer,
                      BriefNarrative, ClarityCheck, DataWindow, EmployerBatch, HiringOutlook, MarketBrief,
@@ -664,7 +665,7 @@ def write_brief(state: AgentState):
             assumptions=without_repeats(state.get("assumptions", [])), warnings=warnings),
         data_window=DataWindow(source="Adzuna", oldest_ad=posted[0] if posted else "",
                                newest_ad=posted[-1] if posted else "", fetched_on=today, max_days_old=days),
-        summary=narrative.summary,
+        summary=short_summary(narrative.summary, reason),
     )
     return {"brief": brief.model_dump()}
 

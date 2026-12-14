@@ -741,6 +741,8 @@ def build_timeline(state: dict, counts: str, not_applied: list[str]) -> list[str
 
 
 # ---- writing the brief out ------------------------------------------------
+# Both files follow the five parts the assignment asks for, in its order:
+# Summary, Insights, Recommendations, Hiring outlook, Run notes.
 def link(label: str, url: str) -> str:
     """A Markdown link that is safe inside a table cell."""
     label = label.replace("|", "/").replace("[", "(").replace("]", ")")
@@ -751,79 +753,81 @@ def cell(text) -> str:
     return str(text).replace("|", "/")
 
 
+def short_summary(text: str, extra: str) -> str:
+    """Two or three sentences, as the assignment asks."""
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
+    if len(sentences) < 2 and extra not in text:
+        sentences.append(extra)
+    return " ".join(sentences[:3])
+
+
+def export_brief(brief: dict) -> dict:
+    """The saved and downloaded brief: a short summary with the assignment's five parts.
+    The web page keeps the full detail."""
+    rec, notes = brief["recommendations"], brief["run_notes"]
+    band = rec["salary_band"]
+
+    skills = [i for i in brief["insights"] if i["dimension"] == "skills"][:3]
+    key_findings = [i for i in brief["insights"]
+                    if i["dimension"] == "compensation" or i in skills
+                    or (i["dimension"] == "demand" and "most used title" not in i["statement"]
+                        and "staffing agencies" not in i["statement"])]
+    # anything that changed what was searched belongs with the assumptions
+    limits = [line for line in notes["timeline"]
+              if line.startswith(("Only ", "The search cannot", "The search does not", "The extra details"))]
+    return {
+        "role": brief["role"], "location": brief["location"], "generated_on": brief["generated_on"],
+        "summary": brief["summary"],
+        "insights": [{"finding": i["statement"], "confidence": i["confidence"],
+                      "postings_count": i["supporting_postings"]} for i in key_findings],
+        "recommendations": {
+            "suggested_job_title": rec["job_title"],
+            "salary_band": {k: band[k] for k in ("low", "high", "currency", "period", "based_on_postings",
+                                                 "confidence")} if band else None,
+            "salary_note": rec["salary_note"],
+            "top_skills": rec["lead_skills"],
+        },
+        "hiring_outlook": brief["hiring_outlook"],
+        "run_notes": {
+            "questions_and_answers": notes["questions_and_answers"],
+            "postings_analysed": {
+                "fetched": notes["postings_fetched"], "relevant": notes["postings_relevant"],
+                "read_for_skills": notes["postings_analysed_for_skills"],
+                "with_stated_pay": notes["postings_with_pay"],
+            },
+            "assumptions": limits + notes["assumptions"],
+        },
+        "data_source": brief["data_source"],
+    }
+
+
 def to_markdown(brief: dict) -> str:
-    """The same order as the web page."""
-    rec, outlook, notes = brief["recommendations"], brief["hiring_outlook"], brief["run_notes"]
-    pay, band = brief["salary_stats"], rec["salary_band"]
-    ads = {a["id"]: a for a in brief["ads"]}
-    lines = [f"# {brief['title']}", brief["meta_line"], "",
-             f"## Hiring outlook: {outlook['rating']}", outlook["reason"], "",
-             "## Key numbers", "| Measure | Value | Confidence | Based on |", "|---|---|---|---|"]
-    lines += [f"| {m['label']} | {m['display_value']} | {m['confidence']} | {m['sample_note']} |"
-              for m in brief["key_metrics"]]
-    if brief["warnings"]:
-        lines += ["", "## Read before sharing"] + [f"- {w}" for w in brief["warnings"]]
+    out = export_brief(brief)
+    rec, outlook, notes = out["recommendations"], out["hiring_outlook"], out["run_notes"]
+    band, counts = rec["salary_band"], notes["postings_analysed"]
+    lines = [f"# Talent market brief: {brief['title']}", f"*{brief['meta_line']}*",
+             "", "## Summary", out["summary"],
+             "", "## Insights", "| Finding | Confidence | Postings |", "|---|---|---|"]
+    lines += [f"| {cell(i['finding'])} | {i['confidence']} | {i['postings_count']} |"
+              for i in out["insights"]]
 
-    salary = (f"{band['display']} ({band['confidence']} confidence, {band['based_on_postings']} ads)"
+    salary = (f"{money(band['low'], band['currency'])} to {money(band['high'], band['currency'])} a year "
+              f"({band['confidence']} confidence, {band['based_on_postings']} ads)"
               if band else rec["salary_note"])
-    lines += ["", "## What to tell the client",
-              f"- **Job title:** {rec['job_title']}. {rec['title_evidence']}",
+    lines += ["", "## Recommendations",
+              f"- **Suggested job title:** {rec['suggested_job_title']}",
               f"- **Salary band:** {salary}",
-              f"- **Lead skills:** {', '.join(rec['lead_skills']) or 'not enough data'}"]
-    lines += [f"- **Stand out:** {tip}" for tip in rec["stand_out_tips"]]
-    lines += ["", "**Talking points**", ""] + [f"- {p}" for p in brief["talking_points"]]
-
-    lines += ["", "## Pay"]
-    if band:
-        lines.append(f"Median advertised pay: {pay['median_display']} "
-                     f"({band['confidence']} confidence, {pay['n']} ads). {pay['summary']}")
-    else:
-        lines.append(pay["hidden_reason"])
-    paid = sorted((a for a in brief["ads"] if a["pay"] is not None), key=lambda a: -a["pay"])
-    if paid:
-        lines += ["", "| Company | Job ad | Posted | Pay a year |", "|---|---|---|---|"]
-        lines += [f"| {cell(a['company'])} | {link(a['title'], a['url'])} | {a['posted']} | "
-                  f"{a['pay_display']}{' (outlier)' if a['outlier'] else ''} |" for a in paid]
-
-    lines += ["", "## Skills employers ask for"]
-    if brief["skills"]:
-        kinds = {"must_have": "must have", "nice_to_have": "nice to have", "unknown": "not said"}
-        lines += ["| Skill | Ads | Required? |", "|---|---|---|"]
-        lines += [f"| {cell(s['name'])} | {s['label']} | {kinds[s['kind']]} |" for s in brief["skills"]]
-    else:
-        lines.append("No skill appears in enough ads to report.")
-    lines += ["", brief["skills_note"]]
-
-    lines += ["", "## Who you're competing with"]
-    if brief["competitors"]:
-        lines += ["| Employer | Ads | Pay a year | Type |", "|---|---|---|---|"]
-        lines += [f"| {cell(c['employer'])} | {c['ads']} | {c['pay_range']} | {c['employer_type']} |"
-                  for c in brief["competitors"]]
-        lines += ["", " ".join(x for x in (brief["competitors_note"], brief["agency_note"]) if x)]
-    else:
-        lines.append("No named employers were found.")
-
-    lines += ["", "## Titles competitors use"]
-    if brief["titles"]:
-        lines += ["| Title | Ads | Share |", "|---|---|---|"]
-        lines += [f"| {cell(t['title'])} | {t['ads']} | {t['share_display']} |" for t in brief["titles"]]
-    else:
-        lines.append("No titles to compare.")
-
-    lines += ["", f"## All insights with evidence ({len(brief['insights'])})"]
-    for i in brief["insights"]:
-        lines.append(f"- {i['statement']} ({i['confidence']} confidence: {i['confidence_reason']})")
-        for found in (ads[x] for x in i["evidence_posting_ids"] if x in ads):
-            lines.append(f"  - {link(found['company'] + ' · ' + found['title'] + ' · ' + found['posted'], found['url'])}")
-
-    lines += ["", "## Run notes"] + [f"{n}. {line}" for n, line in enumerate(notes["timeline"], 1)]
-    lines += ["", "**Searches run**"]
-    for s in notes["searches"]:
-        outcome = s["error"] if "error" in s and "count" not in s else \
-            f"{s.get('returned', 0)} returned of {s.get('count', 0)} matches"
-        lines.append(f"- '{s['title']}' in '{s['where'] or 'whole country'}', "
-                     f"last {s['max_days_old']} days: {outcome}")
-    lines += ["", f"*Data: {brief['data_source']}*"]
+              f"- **Top skills to lead with:** {', '.join(rec['top_skills']) or 'not enough data'}",
+              "", "## Hiring outlook", f"**{outlook['rating']}**: {outlook['reason']}",
+              "", "## Run notes", "", "**Questions and answers**", ""]
+    lines += [f"- {qa['question']} Answer: {qa['answer']}" for qa in notes["questions_and_answers"]] \
+        or ["- None: the request was clear."]
+    lines += ["", "**Postings analysed**", "",
+              f"- {counts['fetched']} fetched, {counts['relevant']} relevant, "
+              f"{counts['read_for_skills']} read for skills, {counts['with_stated_pay']} with stated pay.",
+              "", "**Assumptions**", ""]
+    lines += [f"- {a}" for a in notes["assumptions"]] or ["- None"]
+    lines += ["", f"*Data: {out['data_source']}*"]
     return "\n".join(lines) + "\n"
 
 
@@ -833,7 +837,7 @@ def save_run(folder: str | Path, state: dict) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     brief = state["brief"]
     dump = lambda data: json.dumps(data, indent=2, ensure_ascii=False)
-    (folder / "brief.json").write_text(dump(brief), encoding="utf-8")
+    (folder / "brief.json").write_text(dump(export_brief(brief)), encoding="utf-8")
     (folder / "brief.md").write_text(to_markdown(brief), encoding="utf-8")
     (folder / "questions.json").write_text(dump(state.get("clarifying_qa", [])), encoding="utf-8")
 

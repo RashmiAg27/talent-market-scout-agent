@@ -19,7 +19,7 @@ try:
 except FileNotFoundError:  # running locally with .env instead
     pass
 
-from analysis import link  # noqa: E402
+from analysis import export_brief, link  # noqa: E402
 from backend import answer_question, run_config, setup_problem, to_markdown, workflow  # noqa: E402
 
 # what to show as each node finishes
@@ -196,7 +196,7 @@ def show_brief(brief):
     markdown = to_markdown(brief)
     left, right = st.columns(2)
     left.download_button("Download Markdown", markdown, "brief.md")
-    right.download_button("Download JSON", json.dumps(brief, indent=2, ensure_ascii=False), "brief.json")
+    right.download_button("Download JSON", json.dumps(export_brief(brief), indent=2, ensure_ascii=False), "brief.json")
     st.caption(f"Data: {brief['data_source']}")
 
 

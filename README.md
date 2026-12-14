@@ -57,7 +57,9 @@ python backend.py "Engineer" "Texas" --save samples/ambiguous_engineer_texas
 
 ## How to read the brief
 
-The page and the downloaded files follow the same order:
+The downloaded `brief.md` and `brief.json` hold the five parts the assignment asks for, in order:
+Summary, Insights, Recommendations, Hiring outlook, Run notes. They are a short summary; the web
+page shows the same brief with the full evidence, in this order:
 
 1. **Hiring outlook**: the rating and the one reason behind it.
 2. **Key numbers**: each card carries a confidence level and the sample behind it.

@@ -606,13 +606,25 @@ def test_each_insight_shows_its_own_sample(setup):
     assert employers["supporting_postings"] == 12        # the ads of the three named employers
 
 
-def test_markdown_follows_the_page_and_every_id_traces_to_an_ad(setup):
-    brief = run(setup(Client([posting(i) for i in range(40)])), REQUEST | {"work_mode": "remote"})["brief"]
+def test_files_follow_the_assignment_format(setup, tmp_path):
+    result = run(setup(Client([posting(i) for i in range(40)])), REQUEST | {"work_mode": "remote"})
+    brief = result["brief"]
+    folder = b.save_run(tmp_path / "run", result)
+    saved = json.loads((folder / "brief.json").read_text(encoding="utf-8"))
+    parts = ["summary", "insights", "recommendations", "hiring_outlook", "run_notes"]
+    assert [k for k in saved if k in parts] == parts
+    assert set(saved) == {"role", "location", "generated_on", "data_source", *parts}
+    assert set(saved["insights"][0]) == {"finding", "confidence", "postings_count"}
+    assert set(saved["recommendations"]) == {"suggested_job_title", "salary_band", "salary_note",
+                                             "top_skills"}
+    assert set(saved["run_notes"]) == {"questions_and_answers", "postings_analysed", "assumptions"}
+    assert any("cannot filter by work mode" in a for a in saved["run_notes"]["assumptions"])
+    assert 2 <= len([x for x in saved["summary"].split(". ") if x]) <= 3
     text = analysis.to_markdown(brief)
-    headings = ["## Hiring outlook", "## Key numbers", "## Read before sharing", "## What to tell the client",
-                "## Pay", "## Skills employers ask for", "## Who you're competing with",
-                "## Titles competitors use", "## All insights", "## Run notes"]
-    assert [text.index(h) for h in headings] == sorted(text.index(h) for h in headings)
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings == ["## Summary", "## Insights", "## Recommendations", "## Hiring outlook",
+                        "## Run notes"]
+    assert "](http" not in text.split("*Data:")[0]
     known = {a["id"] for a in brief["ads"]}
     assert all(set(i["evidence_posting_ids"]) <= known for i in brief["insights"])
     assert brief["title"] == "Data analyst · Bangalore · remote"
