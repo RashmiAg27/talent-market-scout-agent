@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 from langgraph.types import Command
 
-st.set_page_config(page_title="Talent Market Scout", page_icon="🔎")
+st.set_page_config(page_title="Talent Market Scout")
 
 # On Streamlit Community Cloud the keys live in st.secrets. They must be in the
 # environment before backend.py is imported, because it creates the models on import.
@@ -19,7 +19,7 @@ try:
 except FileNotFoundError:  # running locally with .env instead
     pass
 
-from analysis import link, money  # noqa: E402
+from analysis import link  # noqa: E402
 from backend import run_config, setup_problem, to_markdown, workflow  # noqa: E402
 
 # what to show as each node finishes
@@ -56,101 +56,160 @@ def advance(value):
     st.rerun()
 
 
+ACCENT = "#2563eb"
+BADGE = {"High": "green", "Medium": "orange", "Low": "red"}
+
+
+def show_pay(brief):
+    stats = brief["salary_stats"]
+    st.subheader("Pay")
+    if stats["hidden_reason"]:
+        st.write(stats["hidden_reason"])
+        return
+    paid = pd.DataFrame([a for a in brief["ads"] if a["pay"] is not None])
+    paid["kind"] = paid["outlier"].map({True: "Outlier", False: "Ad"})
+    x = alt.X("low:Q", title=f"Pay a year ({stats['currency']})", scale=alt.Scale(zero=False))
+    band = pd.DataFrame([{"low": stats["p25"], "high": stats["p75"], "median": stats["median"]}])
+    shade = alt.Chart(band).mark_rect(color=ACCENT, opacity=0.18).encode(x=x, x2="high:Q")
+    middle = alt.Chart(band).mark_rule(color=ACCENT, strokeWidth=3).encode(x="median:Q")
+    dots = alt.Chart(paid).mark_point(filled=True, size=90, opacity=0.7, color=ACCENT).encode(
+        x="pay:Q", shape=alt.Shape("kind:N", legend=None,
+                                   scale=alt.Scale(domain=["Ad", "Outlier"], range=["circle", "diamond"])),
+        tooltip=["company", "title", "pay_display"])
+    st.altair_chart((shade + middle + dots).properties(height=110), width="stretch")
+    st.caption(f"{stats['summary']} Shaded: the middle 50%. Line: the median, {stats['median_display']}. "
+               f"Each dot is one ad; a diamond is an outlier.")
+
+
+def skill_chart(rows):
+    data = pd.DataFrame(rows)
+    order = [r["name"] for r in rows]
+    top = max(r["count"] for r in rows)
+    base = alt.Chart(data).encode(
+        y=alt.Y("name:N", sort=order, title=None, axis=alt.Axis(labelLimit=240)),
+        x=alt.X("count:Q", title=None, axis=None, scale=alt.Scale(domain=[0, top * 1.3])))
+    bars = base.mark_bar(color=ACCENT)
+    labels = base.mark_text(align="left", dx=6, color="gray").encode(text="label:N")
+    st.altair_chart((bars + labels).properties(height=30 * len(rows) + 10), width="stretch")
+
+
 def show_skills(brief):
-    if not brief["top_skills"]:
-        st.info("No skills could be read from these ads.")
-        return
-    data = pd.DataFrame(brief["top_skills"])
-    data["percent"] = (data["share"] * 100).round()
-    bars = alt.Chart(data).mark_bar().encode(
-        x=alt.X("percent:Q", title="Share of ads (%)"),
-        y=alt.Y("skill:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
-        tooltip=["skill", "count", "percent"])
-    st.altair_chart(bars, width="stretch")
+    st.subheader("Skills employers ask for")
+    if not brief["skills"]:
+        st.write("No skill appears in enough ads to report.")
+    elif all(s["kind"] == "unknown" for s in brief["skills"]):
+        skill_chart(brief["skills"])
+    else:
+        for kind, heading in (("must_have", "Must have"), ("nice_to_have", "Nice to have"),
+                              ("unknown", "The ads do not say")):
+            if rows := [s for s in brief["skills"] if s["kind"] == kind]:
+                st.markdown(f"**{heading}**")
+                skill_chart(rows)
+    st.caption(brief["skills_note"])
 
 
-def show_salaries(brief):
-    st.write(brief["recommendations"]["salary_note"])
-    if not brief["salaries"]:
-        return
-    data = pd.DataFrame(brief["salaries"])
-    companies = data.groupby("company", as_index=False)["pay"].median()
-    shown = companies.nlargest(15, "pay")
-    bars = alt.Chart(shown).mark_bar().encode(
-        x=alt.X("pay:Q", title=f"Pay a year ({brief['currency']})"),
-        y=alt.Y("company:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
-        tooltip=["company", alt.Tooltip("pay:Q", format=",.0f")])
-    median = alt.Chart(pd.DataFrame({"median": [brief["median_pay"]]})).mark_rule(
-        color="orange", strokeDash=[6, 4]).encode(x="median:Q")
-    st.altair_chart(bars + median, width="stretch")
-    st.caption(f"Orange line: median of all {len(data)} ads that state pay. "
-               f"Chart: {len(shown)} of {len(companies)} companies, highest pay first.")
-    st.dataframe(
-        data[["company", "title", "posted", "pay", "url"]], hide_index=True, width="stretch",
-        column_config={"company": "Company", "title": "Job title", "posted": "Posted",
-                       "pay": st.column_config.NumberColumn(f"Pay a year ({brief['currency']})",
-                                                            format="localized"),
-                       "url": st.column_config.LinkColumn("Ad", display_text="Open")})
-
-
-def show_insights(brief):
-    for insight in brief["insights"]:
-        with st.container(border=True):
-            st.write(insight["finding"])
-            st.caption(f"Confidence: {insight['confidence']} ({insight['confidence_reason']})")
-            for ad in insight["evidence"]:
-                st.markdown(f"- {link(ad['label'], ad['url'])}")
-
-
-def show_run_notes(notes):
-    st.write(f"{notes['postings_fetched']} postings fetched, {notes['postings_relevant']} relevant, "
-             f"{notes['postings_analysed_for_skills']} analysed for skills, "
-             f"{notes['broadening_retries']} broadening retries.")
-    for qa in notes["questions_and_answers"]:
-        st.markdown(f"- {qa['question']} → **{qa['answer']}**")
-    for assumption in notes["assumptions"]:
-        st.markdown(f"- {assumption}")
-    st.write("Searches run")
-    st.dataframe(pd.DataFrame(notes["searches"]), hide_index=True, width="stretch")
+def show_table(rows, columns):
+    """A static table: it wraps long text, so it never scrolls sideways."""
+    data = pd.DataFrame(rows)[list(columns)].rename(columns=columns)
+    st.table(data.set_index(data.columns[0]))
 
 
 def show_brief(brief):
     rec, outlook = brief["recommendations"], brief["hiring_outlook"]
-    st.subheader(f"{brief['role']} in {brief['location']}")
-    first, second, third = st.columns(3)
-    first.metric("Hiring outlook", outlook["rating"])
-    second.metric("Relevant postings", brief["run_notes"]["postings_relevant"])
-    median = brief["median_pay"]
-    third.metric("Median pay a year", money(median, brief["currency"]) if median else "Not stated")
-    for warning in brief["run_notes"]["warnings"]:
-        st.warning(warning)
+    ads = {a["id"]: a for a in brief["ads"]}
 
-    summary, skills, salary, insights, notes = st.tabs(
-        ["Summary", "Skills", "Salary", "Insights", "Run notes"])
-    with summary:
-        st.write(brief["summary"])
+    st.caption(brief["meta_line"])
+    st.title(brief["title"])
+
+    with st.container(border=True):
+        st.caption("Hiring outlook")
+        st.header(outlook["rating"])
         st.write(outlook["reason"])
-        st.markdown(f"**Job title:** {rec['job_title']}. {rec['title_rationale']}")
-        st.markdown(f"**Salary:** {rec['salary_note']}")
-        st.markdown(f"**Lead with:** {', '.join(rec['lead_skills']) or 'not enough data'}")
-    with skills:
-        show_skills(brief)
-    with salary:
-        show_salaries(brief)
-    with insights:
-        show_insights(brief)
-    with notes:
-        show_run_notes(brief["run_notes"])
-    st.caption(f"Generated {brief['generated_on']}. Data: {brief['data_source']}")
+
+    for column, metric in zip(st.columns(4), brief["key_metrics"]):
+        column.metric(metric["label"], metric["display_value"])
+        column.badge(f"{metric['confidence']} · {metric['sample_note']}", color=BADGE[metric["confidence"]])
+
+    if brief["warnings"]:
+        st.warning("**Read before sharing**\n\n" + "\n".join(f"- {w}" for w in brief["warnings"]))
+
+    with st.container(border=True):
+        st.subheader("What to tell the client")
+        st.markdown(f"**Job title:** {rec['job_title']}")
+        st.caption(rec["title_evidence"])
+        if band := rec["salary_band"]:
+            st.markdown(f"**Salary band:** {band['display']}")
+            st.badge(f"{band['confidence']} · {band['based_on_postings']} ads", color=BADGE[band["confidence"]])
+        else:
+            st.markdown(f"**Salary band:** {rec['salary_note']}")
+        st.markdown(f"**Lead skills:** {', '.join(rec['lead_skills']) or 'not enough data'}")
+        if rec["stand_out_tips"]:
+            st.markdown("**How to stand out**\n\n" + "\n".join(f"- {t}" for t in rec["stand_out_tips"]))
+        st.markdown("**Talking points**")
+        st.code("\n".join(f"- {p}" for p in brief["talking_points"]), language=None, wrap_lines=True)
+
+    show_pay(brief)
+    show_skills(brief)
+
+    st.subheader("Who you're competing with")
+    if brief["competitors"]:
+        show_table(brief["competitors"], {"employer": "Employer", "ads": "Ads",
+                                          "pay_range": "Pay a year", "employer_type": "Type"})
+        st.caption(" ".join(x for x in (brief["competitors_note"], brief["agency_note"]) if x))
+    else:
+        st.write("No named employers were found.")
+
+    st.subheader("Titles competitors use")
+    if brief["titles"]:
+        show_table(brief["titles"], {"title": "Title", "ads": "Ads", "share_display": "Share of ads"})
+    else:
+        st.write("No titles to compare.")
+
+    with st.expander(f"All insights with evidence ({len(brief['insights'])})"):
+        for insight in brief["insights"]:
+            st.write(insight["statement"])
+            st.badge(f"{insight['confidence']} · {insight['confidence_reason']}",
+                     color=BADGE[insight["confidence"]])
+            for ad in (ads[i] for i in insight["evidence_posting_ids"] if i in ads):
+                st.markdown(f"- {link(' · '.join([ad['company'], ad['title'], ad['posted']]), ad['url'])}")
+
+    with st.expander(f"Ads behind the numbers ({len(brief['ads'])})"):
+        if brief["ads"]:
+            st.dataframe(
+                pd.DataFrame(brief["ads"])[["company", "title", "posted", "pay_display", "url"]],
+                hide_index=True, width="stretch",
+                column_config={"company": "Company", "title": "Title", "posted": "Posted",
+                               "pay_display": "Pay a year",
+                               "url": st.column_config.LinkColumn("Ad", display_text="Open", width="small")})
+        else:
+            st.write("No relevant ads were found.")
+
+    with st.expander("Run notes"):
+        notes = brief["run_notes"]
+        st.markdown("\n".join(f"{n}. {line}" for n, line in enumerate(notes["timeline"], 1)))
+        for search in notes["searches"]:
+            found = (f"{search['returned']} returned of {search['count']} matches"
+                     if "count" in search else search.get("error", ""))
+            st.caption(f"Searched '{search['title']}' in '{search['where'] or 'whole country'}': {found}")
+
+    st.divider()
+    markdown = to_markdown(brief)
+    left, right = st.columns(2)
+    left.download_button("Download Markdown", markdown, "brief.md")
+    right.download_button("Download JSON", json.dumps(brief, indent=2, ensure_ascii=False), "brief.json")
+    st.caption(f"Data: {brief['data_source']}")
 
 
-st.title("Talent Market Scout")
+brief = st.session_state.get("brief")
+if not brief:
+    st.title("Talent Market Scout")
 
 if problem := setup_problem():
     st.error(f"Setup problem: {problem}")
     st.stop()
 
-with st.form("request"):
+# once there is a brief, the search form folds away so the report starts at the top
+with st.expander("New search", expanded=not brief), st.form("request"):
     role = st.text_input("Role")
     location = st.text_input("Location")
     left, middle, right = st.columns(3)
@@ -164,6 +223,7 @@ with st.form("request"):
             st.warning("Enter both a role and a location.")
         else:
             st.session_state.thread_id = str(uuid.uuid4())
+            st.session_state.brief = None
             # without a name, preferences stay private to this browser session
             session_user = st.session_state.setdefault("anonymous_id", str(uuid.uuid4()))
             advance({"role": role, "location": location, "seniority": seniority,
@@ -171,7 +231,6 @@ with st.form("request"):
                      "user_id": name.strip().lower() or session_user})
 
 pause = st.session_state.get("waiting_for")
-brief = st.session_state.get("brief")
 
 if pause:  # the graph is waiting for a human
     with st.form("pause"):
@@ -194,7 +253,3 @@ if pause:  # the graph is waiting for a human
 
 elif brief:
     show_brief(brief)
-    markdown = to_markdown(brief)
-    left, right = st.columns(2)
-    left.download_button("Download Markdown", markdown, "brief.md")
-    right.download_button("Download JSON", json.dumps(brief, indent=2, ensure_ascii=False), "brief.json")

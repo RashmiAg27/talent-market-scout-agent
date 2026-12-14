@@ -411,7 +411,7 @@ def test_web_app_pause_to_brief(setup, monkeypatch):
     app.button[0].click().run()
     next(t for t in app.text_input if t.label == "Which city?").input("Austin")
     next(x for x in app.button if x.label == "Continue").click().run()
-    assert app.metric[0].value == "Favourable" and not app.exception
+    assert [h.value for h in app.header] == ["Favourable"] and not app.exception
 
 
 def test_web_app_plan_pause(setup, monkeypatch):
@@ -424,7 +424,7 @@ def test_web_app_plan_pause(setup, monkeypatch):
     app.checkbox[0].check()
     app.button[0].click().run()
     next(x for x in app.button if x.label == "Approve and fetch").click().run()
-    assert app.metric[0].value == "Favourable" and client.calls and not app.exception
+    assert [h.value for h in app.header] == ["Favourable"] and client.calls and not app.exception
 
 
 def test_repeat_search_is_skipped(setup):
@@ -460,9 +460,9 @@ def test_wide_pay_spread_is_downgraded(setup):
     rows = [posting(i, salary_min=v, salary_max=v) for i, v in
             enumerate([300_000] * 20 + [900_000] * 20)]
     brief = run(setup(Client(rows)))["brief"]
-    pay = next(i for i in brief["insights"] if i["finding"].startswith("Median advertised"))
+    pay = next(i for i in brief["insights"] if i["statement"].startswith("Median advertised"))
     assert pay["confidence"] == "Medium" and "varies widely" in pay["confidence_reason"]
-    assert pay["postings_count"] == 40
+    assert pay["supporting_postings"] == 40
 
 
 def test_run_notes_are_a_timeline_without_duplicates(setup):
@@ -519,8 +519,8 @@ def test_titles_come_from_the_ads(setup):
     rows = [posting(i, title="Junior Data Analyst" if i < 30 else "BI Analyst") for i in range(40)]
     brief = run(setup(Client(rows)), REQUEST | {"seniority": "junior"})["brief"]
     rec = brief["recommendations"]
-    assert rec["job_title"] == "Junior Data Analyst" and rec["title_rationale"].startswith("30 of 40")
-    assert not any("Adzuna reports" in i["finding"] for i in brief["insights"])
+    assert rec["job_title"] == "Junior Data Analyst" and rec["title_evidence"].startswith("30 of 40")
+    assert not any("Adzuna reports" in i["statement"] for i in brief["insights"])
     assert "junior roles" in brief["hiring_outlook"]["reason"]
 
 
@@ -531,7 +531,7 @@ def test_agency_share_needs_known_employers():
                                          for i in range(12)])
     by_id = {p["id"]: p for p in rows}
     found = analysis.agency_insight(known, by_id)
-    assert found.finding.startswith("3 of 12") and found.confidence == "Low"
+    assert found.statement.startswith("3 of 12") and found.confidence == "Low"
     assert analysis.agency_insight(analysis.agency_stats(rows, []), by_id) is None
 
 
@@ -575,14 +575,28 @@ def test_fewer_than_five_salaries_gives_no_band(setup):
     rows = [posting(i) if i < 4 else posting(i, salary_min=None, salary_max=None) for i in range(40)]
     brief = run(setup(Client(rows)))["brief"]
     assert brief["recommendations"]["salary_band"] is None
-    assert not any(i["finding"].startswith("Median advertised") for i in brief["insights"])
-    assert any(i["finding"].startswith("Not enough ads state pay") for i in brief["insights"])
+    assert not any(i["statement"].startswith("Median advertised") for i in brief["insights"])
+    assert any(i["statement"].startswith("Not enough ads state pay") for i in brief["insights"])
 
 
 def test_each_insight_shows_its_own_sample(setup):
     rows = [posting(i, salary_min=None, salary_max=None) if i >= 8 else posting(i) for i in range(40)]
     insights = run(setup(Client(rows)))["brief"]["insights"]
-    pay = next(i for i in insights if i["finding"].startswith("Median advertised"))
-    assert pay["postings_count"] == 8 and pay["confidence"] == "Low"
-    employers = next(i for i in insights if "different employers" in i["finding"])
-    assert employers["postings_count"] == 12        # the ads of the three named employers
+    pay = next(i for i in insights if i["statement"].startswith("Median advertised"))
+    assert pay["supporting_postings"] == 8 and pay["confidence"] == "Low"
+    employers = next(i for i in insights if "different employers" in i["statement"])
+    assert employers["supporting_postings"] == 12        # the ads of the three named employers
+
+
+def test_markdown_follows_the_page_and_every_id_traces_to_an_ad(setup):
+    brief = run(setup(Client([posting(i) for i in range(40)])), REQUEST | {"work_mode": "remote"})["brief"]
+    text = analysis.to_markdown(brief)
+    headings = ["## Hiring outlook", "## Key numbers", "## Read before sharing", "## What to tell the client",
+                "## Pay", "## Skills employers ask for", "## Who you're competing with",
+                "## Titles competitors use", "## All insights", "## Run notes"]
+    assert [text.index(h) for h in headings] == sorted(text.index(h) for h in headings)
+    known = {a["id"] for a in brief["ads"]}
+    assert all(set(i["evidence_posting_ids"]) <= known for i in brief["insights"])
+    assert brief["title"] == "Data analyst · Bangalore · remote"
+    assert analysis.money(900_000, "INR") == "₹9.0L" and analysis.money(142_750, "USD") == "USD 142,750"
+    assert brief["competitors_note"] == "7 other employers with 3 ads or fewer each."

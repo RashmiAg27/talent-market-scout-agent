@@ -7,7 +7,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from schemas import Insight, Source
+from schemas import (AdRow, CompetitorRow, Insight, KeyMetric, SalaryBand, SalaryStats,
+                     SkillStat)
 
 # Confidence is judged from the ads behind each claim, not from the whole search.
 # At n=30 a proportion is within about +/-18 points (95%), and medians and quartiles stop
@@ -372,9 +373,9 @@ def agency_insight(agency: dict, postings: dict[str, dict]) -> Insight | None:
     level, reason = confidence(agency["named_ads"], ["employer type is the model's judgement"]
                                + concentration(agency["named_ids"], postings))
     return Insight(dimension="demand",
-                   finding=f"{agency['agency_ads']} of {agency['named_ads']} ads are from staffing agencies.",
-                   confidence=level, confidence_reason=reason, postings_count=agency["named_ads"],
-                   evidence=[source(postings[i]) for i in agency["agency_ids"][:3] if postings[i].get("url")])
+                   statement=f"{agency['agency_ads']} of {agency['named_ads']} ads are from staffing agencies.",
+                   confidence=level, confidence_reason=reason, supporting_postings=agency["named_ads"],
+                   evidence_posting_ids=agency["agency_ids"][:3])
 
 
 # ---- confidence, insights and outlook: fixed rules, not model judgement --
@@ -397,18 +398,14 @@ def concentration(ids: list[str], postings: dict[str, dict]) -> list[str]:
 
 
 def money(value: float, currency: str) -> str:
+    """'₹9.0L' for rupees from one lakh up, else 'USD 142,750'."""
+    if currency == "INR":
+        return f"₹{value / 100_000:.1f}L" if value >= 100_000 else f"₹{value:,.0f}"
     return f"{currency} {value:,.0f}"
 
 
 def percent(share: float) -> str:
     return f"{share:.0%}"
-
-
-def source(posting: dict) -> Source:
-    """A readable citation: company, job title, posting date."""
-    parts = [posting.get("company") or "Employer not named", posting.get("title"),
-             posting.get("created", "")[:10]]
-    return Source(label=" · ".join(p for p in parts if p), url=posting["url"])
 
 
 def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> list[Insight]:
@@ -422,10 +419,9 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
         level, reason = confidence(len(sample), common + list(weaknesses)
                                    + concentration(sample, postings))
         examples = sample if examples is None else examples
-        insights.append(Insight(dimension=dimension, finding=finding, confidence=level,
-                                confidence_reason=reason, postings_count=len(sample),
-                                evidence=[source(postings[i]) for i in list(examples)[:3]
-                                          if postings.get(i, {}).get("url")]))
+        insights.append(Insight(dimension=dimension, statement=finding, confidence=level,
+                                confidence_reason=reason, supporting_postings=len(sample),
+                                evidence_posting_ids=[i for i in list(examples)[:3] if i in postings]))
 
     # demand
     n = demand["relevant"]
@@ -510,6 +506,161 @@ def hiring_outlook(stats: dict, days_searched: int, seniority: str = "") -> tupl
     return "Favourable", f"Demand is modest: {sample}"
 
 
+# ---- the sections of the brief ----------------------------------------------
+def short_date(day: str) -> str:
+    """'2026-12-14' -> '14 Dec 2026'."""
+    try:
+        when = datetime.fromisoformat(day[:10])
+    except ValueError:
+        return day or "unknown date"
+    return f"{when.day} {when:%b %Y}"
+
+
+def brief_title(role: str, location: str, seniority: str, work_mode: str) -> str:
+    """'Junior software engineer · Bangalore', in sentence case (BI and DevOps stay as they are)."""
+    if seniority and seniority.lower() not in role.lower():
+        role = f"{seniority} {role}"
+    role = " ".join(w.lower() if w[1:].islower() else w for w in role.split())
+    return " · ".join(part for part in (role[:1].upper() + role[1:], location, work_mode) if part)
+
+
+def rate(sample: list[str], postings: dict[str, dict], widened: bool = False) -> tuple[str, str]:
+    """Confidence for any claim resting on these ads."""
+    weak = ["search area was widened beyond the request"] if widened else []
+    return confidence(len(sample), weak + concentration(sample, postings))
+
+
+def salary_band(stats: dict, postings: dict[str, dict], widened: bool) -> SalaryBand | None:
+    pay, currency = stats["pay"], stats["currency"]
+    if pay["n_disclosed"] < MIN_PAY_FOR_BAND:
+        return None
+    weak = []
+    if pay["disclosure_share"] < MIN_PAY_SHARE:
+        weak.append(f"only {percent(pay['disclosure_share'])} of ads state pay")
+    if pay["p75"] / pay["p25"] > MAX_PAY_RATIO:
+        weak.append(f"pay varies widely (p75 is {pay['p75'] / pay['p25']:.1f}x p25)")
+    if widened:
+        weak.append("search area was widened beyond the request")
+    level, reason = confidence(pay["n_disclosed"], weak + concentration(pay["posting_ids"], postings))
+    return SalaryBand(low=pay["p25"], median=pay["median"], high=pay["p75"], currency=currency,
+                      based_on_postings=pay["n_disclosed"], confidence=level, confidence_reason=reason,
+                      display=f"{money(pay['p25'], currency)} to {money(pay['p75'], currency)} a year")
+
+
+def salary_stats(stats: dict) -> SalaryStats:
+    pay, currency = stats["pay"], stats["currency"]
+    n, relevant = pay["n_disclosed"], stats["demand"]["relevant"]
+    enough = n >= MIN_PAY_FOR_BAND
+    fields = {key: pay[key] if enough else None for key in ("p10", "p25", "median", "p75", "p90")}
+    return SalaryStats(
+        currency=currency, n=n, relevant=relevant, disclosure_rate=pay["disclosure_share"], **fields,
+        median_display=money(pay["median"], currency) if enough else None,
+        median_excluding_top_employer=pay["median_excluding_top_employer"] if enough else None,
+        outlier_posting_ids=pay["outlier_ids"], excluded_predicted=pay["excluded_predicted"],
+        excluded_unusable=pay["excluded_unusable"],
+        summary=(f"Based on {n} ads that state pay ({percent(pay['disclosure_share'])} of ads)."),
+        hidden_reason=None if enough else (f"Not enough ads state pay to give a range: {n} of {relevant}, "
+                                           f"and at least {MIN_PAY_FOR_BAND} are needed."))
+
+
+def key_metrics(stats: dict, postings: dict[str, dict], band: SalaryBand | None,
+                widened: bool) -> list[KeyMetric]:
+    demand, pay = stats["demand"], stats["pay"]
+    n, paid = demand["relevant"], pay["n_disclosed"]
+    level, _ = rate(demand["ids"], postings, widened)
+    metrics = [KeyMetric(label="Relevant ads found", value=n, display_value=f"{n:,}", confidence=level,
+                         sample_note=f"{demand['distinct_employers']} employers")]
+    metrics.append(KeyMetric(
+        label="Median advertised pay", value=band.median if band else None,
+        display_value=money(band.median, band.currency) if band else "Not enough data",
+        confidence=band.confidence if band else "Low", sample_note=f"{paid} ads"))
+    metrics.append(KeyMetric(
+        label="Ads that show pay", value=pay["disclosure_share"] if n else None,
+        display_value=percent(pay["disclosure_share"]) if n else "No data", confidence=level,
+        sample_note=f"{paid} of {n} ads"))
+    recent_level, _ = rate(demand["dated_ids"], postings, widened)
+    known = demand["median_age_days"] is not None
+    metrics.append(KeyMetric(
+        label="Posted in last 7 days", value=demand["share_last_7_days"] if known else None,
+        display_value=percent(demand["share_last_7_days"]) if known else "No data",
+        confidence=recent_level,
+        sample_note=f"median ad {demand['median_age_days']:g} days old" if known else "no dates"))
+    return metrics
+
+
+def ad_rows(postings: list[dict], stats: dict) -> list[AdRow]:
+    paid = {a["id"]: a for a in stats["pay"]["ads"]}
+    rows = []
+    for p in postings:
+        ad = paid.get(p["id"])
+        rows.append(AdRow(
+            id=p["id"], company=p["company"] or "Employer not named", title=p["title"],
+            posted=p["created"][:10], url=p["url"], pay=ad["pay"] if ad else None,
+            pay_display=money(ad["pay"], stats["currency"]) if ad else "not stated",
+            pay_period=ad["period"] if ad else None, outlier=bool(ad and ad["outlier"])))
+    return rows
+
+
+def skill_stats(stats: dict) -> tuple[list[SkillStat], str]:
+    analysed = stats["skills"]["postings_analysed"]
+    rows = [SkillStat(name=s["skill"], count=s["count"], denominator=analysed, share=s["share"],
+                      kind=s["kind"], label=f"{s['count']} of {analysed} ads")
+            for s in stats["skills"]["top"]]
+    note = f"Skills seen in fewer than {MIN_SKILL_ADS} ads are hidden. Read from {analysed} ads."
+    return rows, note
+
+
+def competitor_rows(postings: list[dict], stats: dict, types: dict) -> tuple[list[CompetitorRow], str]:
+    """The five employers with the most ads, then one line about everyone else."""
+    names, counts, pay = {}, Counter(), defaultdict(list)
+    paid = {a["id"]: a["pay"] for a in stats["pay"]["ads"]}
+    for p in postings:
+        if not p["company"]:
+            continue
+        key = employer_key(p["company"])
+        names.setdefault(key, p["company"])
+        counts[key] += 1
+        if p["id"] in paid:
+            pay[key].append(paid[p["id"]])
+    ranked = sorted(counts, key=lambda k: (-counts[k], -len(pay[k]), names[k].lower()))
+    labels = {"direct": "direct employer", "staffing_agency": "staffing agency"}
+    rows = []
+    for key in ranked[:5]:
+        shown = "hidden"
+        if pay[key]:
+            low, high = min(pay[key]), max(pay[key])
+            shown = money(low, stats["currency"])
+            if high != low:
+                shown += f" to {money(high, stats['currency'])}"
+        rows.append(CompetitorRow(employer=names[key], ads=counts[key], pay_range=shown,
+                                  employer_type=labels.get(types.get(key), "unknown")))
+    rest = [counts[k] for k in ranked[5:]]
+    if not rest:
+        note = ""
+    elif max(rest) == 1:
+        note = f"{len(rest)} other employers with 1 ad each."
+    else:
+        note = f"{len(rest)} other employers with {max(rest)} ads or fewer each."
+    return rows, note
+
+
+def stand_out_tips(postings: list[dict], stats: dict, agency: dict) -> list[str]:
+    """Up to three gaps in the market that the client could fill."""
+    n, pay, tips = len(postings), stats["pay"], []
+    if not n:
+        return tips
+    if pay["disclosure_share"] < 0.5:
+        tips.append(f"Show the salary: only {pay['n_disclosed']} of {n} ads do.")
+    flexible = mention_count(postings, WORK_MODE_WORDS["remote"][0])
+    if flexible / n < 0.2:
+        tips.append(f"If you offer remote or hybrid work, say so: only {flexible} of {n} ads mention it "
+                    f"in their preview text.")
+    if agency["known_share"] >= MIN_KNOWN_EMPLOYERS and agency["share"] >= 0.3:
+        tips.append(f"Name your company and say you hire directly: {agency['agency_ads']} of "
+                    f"{agency['named_ads']} ads come from staffing agencies.")
+    return tips[:3]
+
+
 # ---- warnings and run notes ------------------------------------------------
 WORK_MODE_WORDS = {
     "remote": (r"\bremote\b|work from home|\bwfh\b|\bhybrid\b", "remote or hybrid"),
@@ -586,51 +737,83 @@ def link(label: str, url: str) -> str:
     return f"[{label}]({url})" if url else label
 
 
+def cell(text) -> str:
+    return str(text).replace("|", "/")
+
+
 def to_markdown(brief: dict) -> str:
+    """The same order as the web page."""
     rec, outlook, notes = brief["recommendations"], brief["hiring_outlook"], brief["run_notes"]
-    lines = [
-        f"# Talent market brief: {brief['role']} in {brief['location']}",
-        f"*Generated {brief['generated_on']}. Data: {brief['data_source']}*",
-        "", "## Summary", brief["summary"],
-        "", "## Hiring outlook", f"**{outlook['rating']}**: {outlook['reason']}",
-        "", "## Recommendations",
-        f"- **Job title:** {rec['job_title']}. {rec['title_rationale']}",
-        f"- **Salary:** {rec['salary_note']}",
-        f"- **Lead with these skills:** {', '.join(rec['lead_skills']) or 'not enough data'}",
-        "", "## Insights",
-        "| Finding | Confidence | Postings | Example ads |", "|---|---|---|---|",
-    ]
+    pay, band = brief["salary_stats"], rec["salary_band"]
+    ads = {a["id"]: a for a in brief["ads"]}
+    lines = [f"# {brief['title']}", brief["meta_line"], "",
+             f"## Hiring outlook: {outlook['rating']}", outlook["reason"], "",
+             "## Key numbers", "| Measure | Value | Confidence | Based on |", "|---|---|---|---|"]
+    lines += [f"| {m['label']} | {m['display_value']} | {m['confidence']} | {m['sample_note']} |"
+              for m in brief["key_metrics"]]
+    if brief["warnings"]:
+        lines += ["", "## Read before sharing"] + [f"- {w}" for w in brief["warnings"]]
+
+    salary = (f"{band['display']} ({band['confidence']} confidence, {band['based_on_postings']} ads)"
+              if band else rec["salary_note"])
+    lines += ["", "## What to tell the client",
+              f"- **Job title:** {rec['job_title']}. {rec['title_evidence']}",
+              f"- **Salary band:** {salary}",
+              f"- **Lead skills:** {', '.join(rec['lead_skills']) or 'not enough data'}"]
+    lines += [f"- **Stand out:** {tip}" for tip in rec["stand_out_tips"]]
+    lines += ["", "**Talking points**", ""] + [f"- {p}" for p in brief["talking_points"]]
+
+    lines += ["", "## Pay"]
+    if band:
+        lines.append(f"Median advertised pay: {pay['median_display']} "
+                     f"({band['confidence']} confidence, {pay['n']} ads). {pay['summary']}")
+    else:
+        lines.append(pay["hidden_reason"])
+    paid = sorted((a for a in brief["ads"] if a["pay"] is not None), key=lambda a: -a["pay"])
+    if paid:
+        lines += ["", "| Company | Job ad | Posted | Pay a year |", "|---|---|---|---|"]
+        lines += [f"| {cell(a['company'])} | {link(a['title'], a['url'])} | {a['posted']} | "
+                  f"{a['pay_display']}{' (outlier)' if a['outlier'] else ''} |" for a in paid]
+
+    lines += ["", "## Skills employers ask for"]
+    if brief["skills"]:
+        kinds = {"must_have": "must have", "nice_to_have": "nice to have", "unknown": "not said"}
+        lines += ["| Skill | Ads | Required? |", "|---|---|---|"]
+        lines += [f"| {cell(s['name'])} | {s['label']} | {kinds[s['kind']]} |" for s in brief["skills"]]
+    else:
+        lines.append("No skill appears in enough ads to report.")
+    lines += ["", brief["skills_note"]]
+
+    lines += ["", "## Who you're competing with"]
+    if brief["competitors"]:
+        lines += ["| Employer | Ads | Pay a year | Type |", "|---|---|---|---|"]
+        lines += [f"| {cell(c['employer'])} | {c['ads']} | {c['pay_range']} | {c['employer_type']} |"
+                  for c in brief["competitors"]]
+        lines += ["", " ".join(x for x in (brief["competitors_note"], brief["agency_note"]) if x)]
+    else:
+        lines.append("No named employers were found.")
+
+    lines += ["", "## Titles competitors use"]
+    if brief["titles"]:
+        lines += ["| Title | Ads | Share |", "|---|---|---|"]
+        lines += [f"| {cell(t['title'])} | {t['ads']} | {t['share_display']} |" for t in brief["titles"]]
+    else:
+        lines.append("No titles to compare.")
+
+    lines += ["", f"## All insights with evidence ({len(brief['insights'])})"]
     for i in brief["insights"]:
-        links = "; ".join(link(s["label"], s["url"]) for s in i["evidence"])
-        finding = i["finding"].replace("|", "/")
-        lines.append(f"| {finding} | {i['confidence']} | {i['postings_count']} | {links} |")
+        lines.append(f"- {i['statement']} ({i['confidence']} confidence: {i['confidence_reason']})")
+        for found in (ads[x] for x in i["evidence_posting_ids"] if x in ads):
+            lines.append(f"  - {link(found['company'] + ' · ' + found['title'] + ' · ' + found['posted'], found['url'])}")
 
-    if brief.get("top_skills"):
-        lines += ["", "## Skills in demand", "| Skill | Share of ads | Ads |", "|---|---|---|"]
-        lines += [f"| {s['skill'].replace('|', '/')} | {percent(s['share'])} | {s['count']} |"
-                  for s in brief["top_skills"]]
-
-    if brief.get("salaries"):
-        lines += ["", "## Advertised pay by company",
-                  "| Company | Job ad | Posted | Pay a year |", "|---|---|---|---|"]
-        lines += [f"| {a['company'].replace('|', '/')} | {link(a['title'], a['url'])} | {a['posted']} "
-                  f"| {money(a['pay'], brief['currency'])} |" for a in brief["salaries"]]
-
-    lines += ["", "## Run notes",
-              f"- Postings fetched (after removing duplicates): {notes['postings_fetched']}",
-              f"- Relevant postings: {notes['postings_relevant']}",
-              f"- Postings analysed for skills: {notes['postings_analysed_for_skills']}",
-              f"- Broadening retries: {notes['broadening_retries']}",
-              "", "**Questions asked**"]
-    lines += [f"- {qa['question']} -> {qa['answer']}" for qa in notes["questions_and_answers"]] or ["- None"]
+    lines += ["", "## Run notes"] + [f"{n}. {line}" for n, line in enumerate(notes["timeline"], 1)]
     lines += ["", "**Searches run**"]
     for s in notes["searches"]:
         outcome = s["error"] if "error" in s and "count" not in s else \
             f"{s.get('returned', 0)} returned of {s.get('count', 0)} matches"
         lines.append(f"- '{s['title']}' in '{s['where'] or 'whole country'}', "
                      f"last {s['max_days_old']} days: {outcome}")
-    lines += ["", "**Assumptions**"] + ([f"- {a}" for a in notes["assumptions"]] or ["- None"])
-    lines += ["", "**Warnings**"] + ([f"- {w}" for w in notes["warnings"]] or ["- None"])
+    lines += ["", f"*Data: {brief['data_source']}*"]
     return "\n".join(lines) + "\n"
 
 

@@ -155,53 +155,25 @@ class EmployerBatch(BaseModel):
 
 
 # ---- the final brief (filled by Python, not by the LLM) ---------------------
-class Source(BaseModel):
-    """One job ad cited as evidence."""
-
-    label: str   # company, job title and posting date
-    url: str
+# Field order is the order of the page, the Markdown file and the JSON file.
+Level = Literal["High", "Medium", "Low"]
 
 
 class Insight(BaseModel):
     dimension: Literal["demand", "compensation", "skills"]
-    finding: str
-    confidence: Literal["High", "Medium", "Low"]
+    statement: str
+    confidence: Level
     confidence_reason: str
-    postings_count: int
-    evidence: list[Source] = Field(default_factory=list, description="Example postings")
+    supporting_postings: int     # how many ads are behind this claim
+    evidence_posting_ids: list[str] = Field(default_factory=list, description="Example ads, ids in `ads`")
 
 
-class SalaryBand(BaseModel):
-    low: int
-    median: int
-    high: int
-    currency: str
-    period: Literal["year"] = "year"
-    based_on_postings: int
-
-
-class SkillShare(BaseModel):
-    skill: str
-    count: int
-    share: float
-
-
-class PaidAd(BaseModel):
-    """One ad whose employer states pay."""
-
-    company: str
-    title: str
-    posted: str
-    pay: int    # per year, in the currency of the brief
-    url: str
-
-
-class Recommendation(BaseModel):
-    job_title: str
-    title_rationale: str
-    salary_band: SalaryBand | None
-    salary_note: str
-    lead_skills: list[str]
+class KeyMetric(BaseModel):
+    label: str
+    value: float | None
+    display_value: str
+    confidence: Level
+    sample_note: str
 
 
 class HiringOutlook(BaseModel):
@@ -209,29 +181,127 @@ class HiringOutlook(BaseModel):
     reason: str
 
 
+class SalaryBand(BaseModel):
+    low: int                     # p25
+    median: int
+    high: int                    # p75
+    currency: str
+    period: Literal["year"] = "year"
+    based_on_postings: int
+    confidence: Level
+    confidence_reason: str
+    display: str
+
+
+class Recommendation(BaseModel):
+    job_title: str
+    title_evidence: str
+    salary_band: SalaryBand | None
+    salary_note: str
+    lead_skills: list[str]
+    stand_out_tips: list[str]
+
+
+class SalaryStats(BaseModel):
+    currency: str
+    n: int                       # ads that state usable pay
+    relevant: int
+    disclosure_rate: float
+    p10: int | None = None
+    p25: int | None = None
+    median: int | None = None
+    p75: int | None = None
+    p90: int | None = None
+    median_display: str | None = None
+    median_excluding_top_employer: int | None = None
+    outlier_posting_ids: list[str] = Field(default_factory=list)
+    excluded_predicted: int = 0
+    excluded_unusable: int = 0
+    summary: str                 # "Based on 8 ads that state pay (19% of ads)."
+    hidden_reason: str | None = None   # set when there is no band to show
+
+
+class SkillStat(BaseModel):
+    name: str
+    count: int
+    denominator: int
+    share: float
+    kind: Literal["must_have", "nice_to_have", "unknown"]
+    label: str                   # "12 of 40 ads"
+
+
+class CompetitorRow(BaseModel):
+    employer: str
+    ads: int
+    pay_range: str               # or "hidden"
+    employer_type: str
+
+
+class TitleStat(BaseModel):
+    title: str
+    ads: int
+    share: float
+    share_display: str
+
+
+class AdRow(BaseModel):
+    """One relevant ad: the evidence every number traces back to."""
+
+    id: str
+    company: str
+    title: str
+    posted: str
+    pay: int | None = None       # per year, in the currency of the brief
+    pay_display: str = "not stated"
+    pay_period: str | None = None    # the period the ad itself used
+    outlier: bool = False
+    url: str
+
+
 class RunNotes(BaseModel):
+    timeline: list[str]
     questions_and_answers: list[dict]
     searches: list[dict]
     postings_fetched: int
     postings_relevant: int
     postings_analysed_for_skills: int
+    postings_with_pay: int
     broadening_retries: int
     assumptions: list[str]
     warnings: list[str]
-    timeline: list[str] = Field(default_factory=list, description="What happened, in order")
+
+
+class DataWindow(BaseModel):
+    source: str
+    oldest_ad: str
+    newest_ad: str
+    fetched_on: str
+    max_days_old: int
 
 
 class MarketBrief(BaseModel):
+    title: str
+    meta_line: str
     role: str
     location: str
+    seniority: str
+    work_mode: str
     generated_on: str
-    summary: str
-    insights: list[Insight]
-    recommendations: Recommendation
     hiring_outlook: HiringOutlook
+    key_metrics: list[KeyMetric]
+    warnings: list[str]                  # the "Read before sharing" box
+    recommendations: Recommendation
+    talking_points: list[str]
+    salary_stats: SalaryStats
+    skills: list[SkillStat]
+    skills_note: str
+    competitors: list[CompetitorRow]
+    competitors_note: str
+    agency_note: str | None
+    titles: list[TitleStat]
+    insights: list[Insight]
+    ads: list[AdRow]
     run_notes: RunNotes
-    top_skills: list[SkillShare] = Field(default_factory=list)
-    salaries: list[PaidAd] = Field(default_factory=list)
-    currency: str = ""
-    median_pay: int | None = None
+    data_window: DataWindow
+    summary: str
     data_source: str = "The Adzuna API (https://www.adzuna.co.uk)"

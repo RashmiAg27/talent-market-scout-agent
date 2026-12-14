@@ -38,15 +38,16 @@ from langgraph.store.base import BaseStore
 from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
-from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, agency_insight, agency_stats,
-                      build_insights, build_timeline, count_skills, dedupe, demand_stats,
-                      filter_warnings, grounded, hiring_outlook, money, normalise, pay_stats,
-                      recommended_title, save_run, title_stats, to_markdown, user_stated,
-                      without_repeats)
+from analysis import (MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows, agency_insight,
+                      agency_stats, brief_title, build_insights, build_timeline, competitor_rows,
+                      count_skills, dedupe, demand_stats, filter_warnings, grounded, hiring_outlook,
+                      key_metrics, money, normalise, pay_stats, recommended_title, salary_band,
+                      salary_stats, save_run, short_date, skill_stats, stand_out_tips, title_stats,
+                      to_markdown, user_stated, without_repeats)
 from schemas import (CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT,
                      PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck,
-                     EmployerBatch, HiringOutlook, MarketBrief, Recommendation, RelevanceResult,
-                     RunNotes, SalaryBand, SearchPlan)
+                     DataWindow, EmployerBatch, HiringOutlook, MarketBrief, Recommendation,
+                     RelevanceResult, RunNotes, SearchPlan, TitleStat)
 from tools import get_rate, run_search, search_jobs
 
 # =============================================================================
@@ -580,37 +581,41 @@ def write_brief(state: AgentState):
     stats, plan = state["stats"], state.get("search_plan", {})
     pay, currency = stats["pay"], stats["currency"]
     role, location = state["role"], state["location"]
-    by_id = {p["id"]: p for p in state.get("postings", [])}
-    insights = build_insights(stats, by_id, widened=plan.get("location_widened", False))
-    profiles, warnings = classify_employers(relevant_postings(state))
-    agency = agency_stats(relevant_postings(state), profiles)
-    if found := agency_insight(agency, by_id):
-        insights.append(found)
-    seniority = state.get("seniority", "")
-    rating, reason = hiring_outlook(stats, plan.get("max_days_old", 30), seniority)
+    seniority, work_mode = state.get("seniority", ""), state.get("work_mode", "")
+    postings = relevant_postings(state)
+    by_id = {p["id"]: p for p in postings}
+    widened = plan.get("location_widened", False)
+    days = plan.get("max_days_old", DEFAULT_DAYS_OLD)
+
+    insights = build_insights(stats, by_id, widened=widened)
+    profiles, warnings = classify_employers(postings)
+    agency = agency_stats(postings, profiles)
+    agency_finding = agency_insight(agency, by_id)
+    if agency_finding:
+        insights.append(agency_finding)
+
+    rating, reason = hiring_outlook(stats, days, seniority)
+    title, title_evidence = recommended_title(stats["titles"], role, seniority, len(postings))
     # skills the ads call required come first, then the most common
-    ranked = sorted(stats["skills"]["top"], key=lambda s: s["kind"] != "must_have")
-    lead = [s["skill"] for s in ranked[:5]]
-    title, title_evidence = recommended_title(stats["titles"], role, seniority,
-                                              stats["demand"]["relevant"])
+    lead = [s["skill"] for s in sorted(stats["skills"]["top"], key=lambda s: s["kind"] != "must_have")][:5]
+    band = salary_band(stats, by_id, widened)
+    pay_numbers = salary_stats(stats)
+    pay_note = (f"Offer {band.display}, the middle 50% of {pay['n_disclosed']} ads that state pay."
+                if band else pay_numbers.hidden_reason)
+    metrics = key_metrics(stats, by_id, band, widened)
+    tips = stand_out_tips(postings, stats, agency)
 
-    band, pay_note = None, "Too few ads state pay to recommend a band; check another salary source."
-    if pay["n_disclosed"] >= MIN_PAY_FOR_BAND:
-        band = SalaryBand(low=pay["p25"], median=pay["median"], high=pay["p75"],
-                          currency=currency, based_on_postings=pay["n_disclosed"])
-        pay_note = (f"Offer {money(band.low, currency)} to {money(band.high, currency)} a year, the "
-                    f"middle 50% of {pay['n_disclosed']} ads that state pay.")
-
-    if stats["demand"]["relevant"]:
+    if postings:
         facts = json.dumps({
             "role": role, "location": location, "seniority": seniority,
-            "findings": [{"finding": i.finding, "confidence": i.confidence} for i in insights],
+            "key_numbers": [f"{m.label}: {m.display_value} ({m.sample_note})" for m in metrics],
+            "findings": [{"finding": i.statement, "confidence": i.confidence} for i in insights],
             "job_title": title, "salary_advice": pay_note,
             "outlook_rating": rating, "outlook_evidence": reason,
-            "lead_skills": lead,
+            "lead_skills": lead, "ways_to_stand_out": tips,
         }, ensure_ascii=False)
         template = BriefNarrative(
-            summary=f"Market view for {role} in {location}. " + " ".join(i.finding for i in insights[:2]),
+            summary=f"Market view for {role} in {location}. " + " ".join(i.statement for i in insights[:2]),
             talking_points=[f"Hiring outlook: {rating}. {reason}", f"Advertise the role as {title}.",
                             pay_note, f"Lead with: {', '.join(lead) or 'not enough data on skills'}."])
         narrative, failed = write_narrative(facts, template)
@@ -620,30 +625,43 @@ def write_brief(state: AgentState):
                    f"market conclusions can be drawn. See the run notes for what was searched.")
         narrative = BriefNarrative(summary=nothing, talking_points=[nothing])
 
+    warnings = list(dict.fromkeys(state.get("warnings", []) + warnings))
+    skills, skills_note = skill_stats(stats)
+    competitors, competitors_note = competitor_rows(postings, stats, agency["types"])
+    posted = sorted(p["created"][:10] for p in postings if p["created"])
+    today = date.today().isoformat()
+    analysed = stats["skills"]["postings_analysed"]
+
     brief = MarketBrief(
-        role=role, location=location, generated_on=date.today().isoformat(),
-        summary=narrative.summary, insights=insights,
-        recommendations=Recommendation(
-            job_title=title, title_rationale=title_evidence,
-            salary_band=band, salary_note=pay_note, lead_skills=lead),
+        title=brief_title(role, location, seniority, work_mode),
+        meta_line=(f"Market brief · {short_date(today)} · ads from the last {days} days · source: Adzuna"),
+        role=role, location=location, seniority=seniority, work_mode=work_mode, generated_on=today,
         hiring_outlook=HiringOutlook(rating=rating, reason=reason),
+        key_metrics=metrics, warnings=warnings,
+        recommendations=Recommendation(
+            job_title=title, title_evidence=title_evidence, salary_band=band, salary_note=pay_note,
+            lead_skills=lead, stand_out_tips=tips),
+        talking_points=[p.strip() for p in narrative.talking_points if p.strip()][:4],
+        salary_stats=pay_numbers, skills=skills, skills_note=skills_note,
+        competitors=competitors, competitors_note=competitors_note,
+        agency_note=agency_finding.statement if agency_finding else None,
+        titles=[TitleStat(title=t["title"], ads=t["ads"], share=t["share"],
+                          share_display=f"{t['share']:.0%}") for t in stats["titles"]],
+        insights=insights, ads=ad_rows(postings, stats),
         run_notes=RunNotes(
+            timeline=build_timeline(
+                state, f"{len(state.get('postings', []))} ads fetched, {len(postings)} relevant, "
+                       f"{analysed} read for skills, {pay['n_disclosed']} with stated pay.",
+                filter_warnings(state, postings)),
             questions_and_answers=state.get("clarifying_qa", []),
             searches=state.get("search_log", []),
-            postings_fetched=len(state.get("postings", [])),
-            postings_relevant=stats["demand"]["relevant"],
-            postings_analysed_for_skills=stats["skills"]["postings_analysed"],
+            postings_fetched=len(state.get("postings", [])), postings_relevant=len(postings),
+            postings_analysed_for_skills=analysed, postings_with_pay=pay["n_disclosed"],
             broadening_retries=state.get("retry_count", 0),
-            assumptions=without_repeats(state.get("assumptions", [])),
-            warnings=list(dict.fromkeys(state.get("warnings", []) + warnings)),
-            timeline=build_timeline(
-                state, f"{len(state.get('postings', []))} ads fetched, "
-                       f"{stats['demand']['relevant']} relevant, "
-                       f"{stats['skills']['postings_analysed']} read for skills, "
-                       f"{pay['n_disclosed']} with stated pay.",
-                filter_warnings(state, relevant_postings(state)))),
-        top_skills=stats["skills"]["top"][:10], salaries=pay["ads"],
-        currency=currency, median_pay=pay["median"],
+            assumptions=without_repeats(state.get("assumptions", [])), warnings=warnings),
+        data_window=DataWindow(source="Adzuna", oldest_ad=posted[0] if posted else "",
+                               newest_ad=posted[-1] if posted else "", fetched_on=today, max_days_old=days),
+        summary=narrative.summary,
     )
     return {"brief": brief.model_dump()}
 
