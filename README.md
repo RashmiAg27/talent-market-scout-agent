@@ -7,19 +7,34 @@ and recommendations, as JSON and Markdown.
 The one design rule: **the LLM reads and writes, Python does the maths.** Every number in the brief
 is computed from the fetched postings.
 
+## Flow
+
+```mermaid
+graph TD
+    START --> intake --> check_clarity
+    check_clarity -. unclear .-> ask_user -- resume with answers --> plan_search
+    check_clarity -. clear .-> plan_search
+    plan_search -. approve-plan .-> review_plan --> fetch_postings
+    plan_search -.-> fetch_postings
+    fetch_postings -. "too few (max 2 retries)" .-> broaden_search -- fetch again --> fetch_postings
+    fetch_postings -. "enough, or retries used: Send, one per 40 postings" .-> analyse_batch --> merge_analysis
+    fetch_postings -. nothing relevant .-> merge_analysis
+    merge_analysis --> write_brief --> END
+```
+
 ## Screenshots
 
 A vague request ("Engineer", "Texas") pauses the graph and asks before searching:
 
-![The agent asking which kind of engineer and which city](screenshots/pause.png)
+<img src="screenshots/pause.png" alt="The agent asking which kind of engineer and which city" width="500">
 
 The brief opens with the hiring outlook, key numbers and recommendations:
 
-![Hiring outlook, key numbers and recommendations for software engineers in Austin](screenshots/brief.png)
+<img src="screenshots/brief.png" alt="Hiring outlook, key numbers and recommendations for software engineers in Austin" width="500">
 
 Below them is the evidence: pay, skills and who else is hiring:
 
-![Pay chart, skills and hiring employers](screenshots/evidence.png)
+<img src="screenshots/evidence.png" alt="Pay chart, skills and hiring employers" width="500">
 
 ## Setup
 
@@ -115,19 +130,6 @@ Every visitor to a public app uses your API quota. Saved preferences live in a S
 lost when the hosted app restarts.
 
 ## How it works
-
-```mermaid
-graph TD
-    START --> intake --> check_clarity
-    check_clarity -. unclear .-> ask_user -- resume with answers --> plan_search
-    check_clarity -. clear .-> plan_search
-    plan_search -. approve-plan .-> review_plan --> fetch_postings
-    plan_search -.-> fetch_postings
-    fetch_postings -. "too few (max 2 retries)" .-> broaden_search -- fetch again --> fetch_postings
-    fetch_postings -. "enough, or retries used: Send, one per 40 postings" .-> analyse_batch --> merge_analysis
-    fetch_postings -. nothing relevant .-> merge_analysis
-    merge_analysis --> write_brief --> END
-```
 
 | Assignment step | Node | Uses the LLM for | Code does |
 |---|---|---|---|
