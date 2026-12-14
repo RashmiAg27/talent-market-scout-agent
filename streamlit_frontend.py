@@ -195,10 +195,13 @@ def show_brief(brief):
 
     st.divider()
     markdown = to_markdown(brief)
+    # tint and coloured border so the two downloads stand out; works in light and dark themes
+    st.html("<style>[data-testid='stDownloadButton'] button {background: rgba(79, 139, 249, 0.14);"
+            " border: 1px solid #4f8bf9;}</style>")
     left, right = st.columns(2)
     left.download_button("Download Markdown", markdown, "brief.md")
     right.download_button("Download JSON", json.dumps(export_brief(brief), indent=2, ensure_ascii=False), "brief.json")
-    st.caption(f"Data: {brief['data_source']}")
+    st.caption("Data: The Adzuna API")
 
 
 def ask_about_brief():
