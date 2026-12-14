@@ -8,17 +8,15 @@ from typing import Annotated
 import requests
 from langchain_core.tools import InjectedToolArg, tool
 
-MIN_PAGES = 3              # per search; paging stops early when results run out
+MIN_PAGES = 3
 
 
-# =============================================================================
-# ADZUNA API
-# =============================================================================
+# ---- Adzuna API ----
 ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs"
 PAGE_SIZE = 50
 MAX_ATTEMPTS = 4
-MIN_INTERVAL = 2.5   # seconds between calls; keeps us under about 25 requests a minute
-_throttle_lock = threading.Lock()   # ToolNode can run several searches in parallel
+MIN_INTERVAL = 2.5   # seconds; keeps us under about 25 requests a minute
+_throttle_lock = threading.Lock()
 _last_call = 0.0
 
 
@@ -59,7 +57,6 @@ def to_posting(raw: dict) -> dict:
 
 
 def adzuna_get(country: str, page: int, params: dict) -> dict:
-    """One API request, retried on rate limits, server errors and timeouts."""
     global _last_call
     app_id, app_key = os.getenv("ADZUNA_APP_ID"), os.getenv("ADZUNA_APP_KEY")
     if not (app_id and app_key):
@@ -86,7 +83,7 @@ def adzuna_get(country: str, page: int, params: dict) -> dict:
                 header = response.headers.get("Retry-After", "")
                 delay = min(int(header), 60) if header.isdigit() else 15 * (attempt + 1)
             elif status < 500:
-                raise AdzunaError(problem, status)  # retrying will not help
+                raise AdzunaError(problem, status)
         except requests.RequestException as exc:
             problem, status = f"network error ({type(exc).__name__})", None
         except ValueError:
@@ -97,7 +94,6 @@ def adzuna_get(country: str, page: int, params: dict) -> dict:
 
 
 def adzuna_search(country: str, title: str, where: str, max_days_old: int, pages: int) -> dict:
-    """Returns {"postings", "count", "error"}. Pages already read are kept if a later one fails."""
     params = {"title_only": title, "results_per_page": PAGE_SIZE, "max_days_old": max_days_old,
               "content-type": "application/json"}
     if where:
@@ -129,12 +125,10 @@ def adzuna_search(country: str, title: str, where: str, max_days_old: int, pages
 
 
 def run_search(plan: dict, country: str, title: str, pages: int) -> tuple[str, dict]:
-    """One job search. The area, dates and country always come from the plan, so the model
-    cannot silently search somewhere the user did not ask for.
-    Returns (short text for the model, data for the graph)."""
+    """One search. Area, dates and country come from the plan, never from the model."""
     titles = max(len(plan["title_variants"]), 1)
-    needed = -(-plan["target_postings"] // (PAGE_SIZE * titles))  # round up
-    pages = min(max(pages, needed, MIN_PAGES), 5)  # the model tends to ask for too few
+    needed = -(-plan["target_postings"] // (PAGE_SIZE * titles))
+    pages = min(max(pages, needed, MIN_PAGES), 5)
 
     log = {"title": title, "where": plan["where"], "max_days_old": plan["max_days_old"]}
     try:
@@ -153,11 +147,8 @@ def run_search(plan: dict, country: str, title: str, pages: int) -> tuple[str, d
     return content, {"postings": postings, "log": log}
 
 
-# =============================================================================
-# EXCHANGE RATES
-# =============================================================================
+# ---- exchange rates ----
 def get_rate(source: str, target: str) -> tuple[float, str] | None:
-    """Exchange rate from Frankfurter (European Central Bank): (rate, date) or None."""
     try:
         response = requests.get("https://api.frankfurter.dev/v1/latest",
                                 params={"base": source, "symbols": target}, timeout=10)
@@ -165,12 +156,10 @@ def get_rate(source: str, target: str) -> tuple[float, str] | None:
         data = response.json()
         return float(data["rates"][target]), data["date"]
     except (requests.RequestException, KeyError, ValueError):
-        return None  # reporting local currency is better than a stale conversion
+        return None
 
 
-# =============================================================================
-# THE TOOL THE MODEL CAN CALL
-# =============================================================================
+# ---- the tool the model can call ----
 @tool(response_format="content_and_artifact")
 def search_jobs(
     title: str,
@@ -184,5 +173,5 @@ def search_jobs(
         title: job title to match, e.g. "data analyst".
         pages: result pages to read, 50 postings each (1-5).
     """
-    # The model sees only `title` and `pages`; the graph fills in the other two.
+    # the model sees only title and pages; code injects the rest
     return run_search(plan, country, title, pages)

@@ -10,30 +10,26 @@ from pathlib import Path
 from schemas import (AdRow, CompetitorRow, Insight, KeyMetric, SalaryBand, SalaryStats,
                      SkillStat)
 
-# Confidence is judged from the ads behind each claim, not from the whole search.
-# At n=30 a proportion is within about +/-18 points (95%), and medians and quartiles stop
-# jumping around; below n=10 a couple of ads can change the answer.
+# At 30 ads a share is within about +/-18 points; below 10, a couple of ads change the answer.
 HIGH_N = 30
 MEDIUM_N = 10
-MAX_EMPLOYER_SHARE = 0.30  # one level down if one employer supplies more of the sample than this
-MAX_PAY_RATIO = 1.8        # one level down if p75 / p25 of pay is wider than this
-MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
-MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
-MIN_SKILL_ADS = 3          # skills seen in fewer ads than this are not shown
-MIN_KNOWN_EMPLOYERS = 0.5  # say nothing about staffing agencies if most employers are "unknown"
-MIN_PAY_FOR_BAND = 5       # no median and no salary band from fewer salaries than this
-MIN_PAY_FOR_TAILS = 20     # p10 and p90 need at least this many salaries
-OUTLIER_MULTIPLE = 3       # pay above this many times the median is flagged, not dropped
+MAX_EMPLOYER_SHARE = 0.30  # confidence drops above this share from one employer
+MAX_PAY_RATIO = 1.8        # widest p75 / p25 before confidence drops
+MIN_PAY_SHARE = 0.20
+MIN_SKILL_SHARE = 0.15
+MIN_SKILL_ADS = 3
+MIN_KNOWN_EMPLOYERS = 0.5
+MIN_PAY_FOR_BAND = 5
+MIN_PAY_FOR_TAILS = 20
+OUTLIER_MULTIPLE = 3       # flagged, not dropped
 
-# Hiring outlook (demand-side signals only)
-HARD_OPEN_ADS = 2000       # this much estimated demand alone means hard to fill
-AGEING_OPEN_ADS = 100      # ... or at least this many ads, mostly older than 14 days
+HARD_OPEN_ADS = 2000
+AGEING_OPEN_ADS = 100
 AGEING_SHARE = 0.60
 COMPETITIVE_OPEN_ADS = 150
 COMPETITIVE_EMPLOYERS = 30
 
 
-# ---- removing duplicates ------------------------------------------------------
 def normalise(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
@@ -51,12 +47,9 @@ def dedupe(postings: list[dict]) -> list[dict]:
     return unique
 
 
-# ---- salaries -----------------------------------------------------------------
-# Adzuna gives numbers without a period. A value inside the plausible yearly range is taken
-# as yearly. Otherwise we use a period stated in the ad text, then the size of the number.
-# Values we cannot place are excluded rather than guessed.
+# ---- salaries: Adzuna gives no pay period, so infer it or exclude the value ----
 
-# currency: (hourly range, monthly range, yearly range)
+# currency: (hourly, monthly, yearly) plausible ranges
 RANGES = {
     "USD": ((5, 300), (1_000, 14_999), (15_000, 1_000_000)),
     "GBP": ((5, 300), (1_000, 11_999), (12_000, 800_000)),
@@ -87,7 +80,6 @@ def stated_period(text: str) -> str | None:
 
 
 def annualise(value: float, currency: str, hint: str | None) -> tuple[float, str] | None:
-    """(yearly amount, the period the ad's figure was read as), or None if it cannot be told."""
     hourly, monthly, yearly = RANGES[currency]
     if value > yearly[1]:
         return None
@@ -111,7 +103,7 @@ def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str, str 
     if not raw:
         return None, "none", None
     if posting.get("salary_is_predicted"):
-        return None, "predicted", None  # Adzuna's own estimate, not what the employer offers
+        return None, "predicted", None  # Adzuna's estimate, not the employer's figure
     hint = stated_period(f"{posting.get('title', '')} {posting.get('description', '')}")
     values = [annualise(v, currency, hint) for v in raw]
     values = [v for v in values if v is not None]
@@ -120,8 +112,7 @@ def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str, str 
     return sum(v for v, _ in values) / len(values), "ok", values[0][1]
 
 
-# ---- skills --------------------------------------------------------------
-# canonical name -> spellings that mean the same thing
+# ---- skills ----
 ALIASES = {
     "PostgreSQL": ["postgresql", "postgres", "postgre sql"],
     "JavaScript": ["javascript", "js", "java script", "es6"],
@@ -145,7 +136,7 @@ ALIASES = {
 }
 ALIAS_LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
 
-# skills whose version number is not a different skill: "C++11" is C++, "Python 3" is Python
+# a version number is not a different skill: C++11 is C++
 VERSIONED = re.compile(r"(c\+\+|python|java|html|css|angular|php|spring|vue|\.net)\s*v?\d+(\.\d+)*")
 
 
@@ -170,7 +161,6 @@ def canonical(skill: str) -> str:
 
 
 def merge_key(name: str) -> str:
-    """'Power-BI', 'power bi' and 'PowerBI' collapse; 'C', 'C++' and 'C#' do not."""
     return re.sub(r"[\s\-_./]", "", name.lower())
 
 
@@ -180,15 +170,13 @@ def mentions(term: str, text: str, whole: bool) -> bool:
 
 
 def grounded(skill: str, text: str) -> bool:
-    """True if the ad really mentions this skill. This stops the model from inventing
-    skills that are merely typical for the role."""
+    """True if the ad really mentions the skill, so the model cannot invent typical ones."""
     text = text.lower()
-    # drop version numbers in the ad too, so "C++" is found in "C++11"
     text = re.sub(r"(c\+\+|python|java|html|css|angular|php|spring|vue|\.net)\s*v?\d+(\.\d+)*", r"\1 ", text)
     spellings = {skill_key(skill), *ALIASES.get(canonical(skill), [])}
     if any(s and mentions(s, text, whole=True) for s in spellings):
         return True
-    # allow word-form differences such as "analytical" / "analytics"
+    # allow word forms: analytical / analytics
     words = skill_key(skill).split()
     return bool(words) and all(
         mentions(w[:6], text, whole=False) if len(w) > 6 else mentions(w, text, whole=True)
@@ -197,8 +185,6 @@ def grounded(skill: str, text: str) -> bool:
 
 def count_skills(skills_by_posting: dict[str, list[str]], required: dict | None = None,
                  preferred: dict | None = None) -> list[dict]:
-    """Count each skill once per posting, most common first. `kind` says whether the ads that
-    make a distinction call it required or only preferred."""
     def marked(source, posting_ids, key):
         return sum(key in {merge_key(canonical(s)) for s in (source or {}).get(i, [])}
                    for i in posting_ids)
@@ -221,7 +207,7 @@ def count_skills(skills_by_posting: dict[str, list[str]], required: dict | None 
     return sorted(rows, key=lambda r: (-r["count"], r["skill"].lower()))
 
 
-# ---- statistics ----------------------------------------------------------
+# ---- statistics ----
 COMPANY_SUFFIXES = r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|gmbh|corp|corporation|co)\b"
 
 
@@ -290,7 +276,6 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
     for ad in ads:
         ad["outlier"] = ad["pay"] > OUTLIER_MULTIPLE * median
 
-    # is one employer dominating the pay sample?
     employers = Counter(employer_key(a["company"]) for a in ads if a["company"] != "Employer not named")
     top_employer, top_share, without_top = None, 0.0, None
     if employers:
@@ -315,12 +300,10 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
     }
 
 
-# ---- the titles employers actually use ------------------------------------
 SENIORITY_WORDS = r"(?i)\b(junior|jr|senior|sr|principal|intern|trainee|entry[- ]level)\b\.?|^(lead|staff)\b"
 
 
 def clean_title(title: str) -> str:
-    """'Sr. Data Analyst II - Pune (Job ID 42)' -> 'Data Analyst'."""
     text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)
     text = re.split(r"\s+[-–—]\s+|\||,|:", text)[0]
     text = re.sub(SENIORITY_WORDS, " ", text.strip())
@@ -329,7 +312,6 @@ def clean_title(title: str) -> str:
 
 
 def title_stats(postings: list[dict]) -> list[dict]:
-    """The most used titles, with their share of relevant ads."""
     ids, spellings = defaultdict(list), defaultdict(Counter)
     for p in postings:
         name = clean_title(p["title"])
@@ -344,7 +326,6 @@ def title_stats(postings: list[dict]) -> list[dict]:
 
 
 def recommended_title(titles: list[dict], role: str, seniority: str, relevant: int) -> tuple[str, str]:
-    """(title for the ad, the evidence for it)."""
     title = titles[0]["title"] if titles else role
     if seniority and seniority.lower() not in title.lower():
         title = f"{seniority.capitalize()} {title}"
@@ -354,7 +335,6 @@ def recommended_title(titles: list[dict], role: str, seniority: str, relevant: i
                    f"ignoring seniority words.")
 
 
-# ---- employer type (the model labels each employer once; Python counts) ------
 def agency_stats(postings: list[dict], profiles: list[dict]) -> dict:
     kinds = {employer_key(p["name"]): p["employer_type"] for p in profiles}
     named = [p for p in postings if p["company"]]
@@ -367,7 +347,6 @@ def agency_stats(postings: list[dict], profiles: list[dict]) -> dict:
 
 
 def agency_insight(agency: dict, postings: dict[str, dict]) -> Insight | None:
-    """None when too many employers are unknown to say anything."""
     if not agency["named_ads"] or agency["known_share"] < MIN_KNOWN_EMPLOYERS:
         return None
     level, reason = confidence(agency["named_ads"], ["employer type is the model's judgement"]
@@ -378,7 +357,7 @@ def agency_insight(agency: dict, postings: dict[str, dict]) -> Insight | None:
                    evidence_posting_ids=agency["agency_ids"][:3])
 
 
-# ---- confidence, insights and outlook: fixed rules, not model judgement --
+# ---- confidence, insights and outlook: fixed rules, not model judgement ----
 def confidence(n: int, weaknesses: list[str] | None = None) -> tuple[str, str]:
     """Start from the number of ads behind the claim, then drop one level per weakness."""
     base = 2 if n >= HIGH_N else 1 if n >= MEDIUM_N else 0
@@ -388,7 +367,6 @@ def confidence(n: int, weaknesses: list[str] | None = None) -> tuple[str, str]:
 
 
 def concentration(ids: list[str], postings: dict[str, dict]) -> list[str]:
-    """A weakness if one employer supplies too much of the sample."""
     names = Counter(employer_key(postings[i]["company"]) for i in ids
                     if postings.get(i, {}).get("company"))
     if not names:
@@ -398,14 +376,12 @@ def concentration(ids: list[str], postings: dict[str, dict]) -> list[str]:
 
 
 def money(value: float, currency: str) -> str:
-    """'₹9.0L' for rupees from one lakh up, else 'USD 142,750'."""
     if currency == "INR":
         return f"₹{value / 100_000:.1f}L" if value >= 100_000 else f"₹{value:,.0f}"
     return f"{currency} {value:,.0f}"
 
 
 def card_money(value: float, currency: str) -> str:
-    """Short enough for a number card: 'USD 169K'. Rupees are already short as '₹9.0L'."""
     if currency != "INR" and value >= 10_000:
         return f"{currency} {value / 1000:,.0f}K"
     return money(value, currency)
@@ -421,7 +397,6 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
     insights = []
 
     def add(dimension, finding, sample, weaknesses=(), examples=None):
-        """`sample` is the ids of the ads behind this claim: it sets the confidence."""
         sample = list(sample)
         level, reason = confidence(len(sample), common + list(weaknesses)
                                    + concentration(sample, postings))
@@ -430,7 +405,6 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
                                 confidence_reason=reason, supporting_postings=len(sample),
                                 evidence_posting_ids=[i for i in list(examples)[:3] if i in postings]))
 
-    # demand
     n = demand["relevant"]
     if not n:
         add("demand", "No relevant postings were found for this search.", [])
@@ -456,7 +430,6 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
                       f"the most active are {listed}.", [i for e in top for i in e["posting_ids"]],
             examples=[e["posting_ids"][0] for e in top])
 
-    # compensation
     currency = stats["currency"]
     if pay["n_disclosed"] >= MIN_PAY_FOR_BAND:
         weak = []
@@ -473,7 +446,6 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
     add("compensation", f"{percent(pay['disclosure_share'])} of relevant ads ({pay['n_disclosed']} of {n}) "
                         f"state usable employer pay.", everyone, examples=pay["posting_ids"])
 
-    # skills
     analysed = skills["postings_analysed"]
     for row in skills["top"][:5]:
         weak = []
@@ -499,7 +471,7 @@ def hiring_outlook(stats: dict, days_searched: int, seniority: str = "") -> tupl
     sample = (f"{employers} employers are advertising {n} relevant {level}roles, and "
               f"{stats['pay']['n_disclosed']} of those ads show pay.")
     open_ads = stats["estimated_open_ads"]
-    # With a longer date window old ads are expected, so ageing only counts within 30 days.
+    # longer date windows include old ads anyway
     ageing = days_searched <= 30 and demand["share_older_14_days"] >= AGEING_SHARE
     if open_ads >= HARD_OPEN_ADS or (ageing and open_ads >= AGEING_OPEN_ADS):
         extra = (f", and {percent(demand['share_older_14_days'])} of those read are over 14 days old"
@@ -513,9 +485,7 @@ def hiring_outlook(stats: dict, days_searched: int, seniority: str = "") -> tupl
     return "Favourable", f"Demand is modest: {sample}"
 
 
-# ---- the sections of the brief ----------------------------------------------
 def short_date(day: str) -> str:
-    """'2026-12-14' -> '14 Dec 2026'."""
     try:
         when = datetime.fromisoformat(day[:10])
     except ValueError:
@@ -524,7 +494,6 @@ def short_date(day: str) -> str:
 
 
 def brief_title(role: str, location: str, seniority: str, work_mode: str) -> str:
-    """'Junior software engineer · Bangalore', in sentence case (BI and DevOps stay as they are)."""
     if seniority and seniority.lower() not in role.lower():
         role = f"{seniority} {role}"
     role = " ".join(w.lower() if w[1:].islower() else w for w in role.split())
@@ -532,7 +501,6 @@ def brief_title(role: str, location: str, seniority: str, work_mode: str) -> str
 
 
 def rate(sample: list[str], postings: dict[str, dict], widened: bool = False) -> tuple[str, str]:
-    """Confidence for any claim resting on these ads."""
     weak = ["search area was widened beyond the request"] if widened else []
     return confidence(len(sample), weak + concentration(sample, postings))
 
@@ -619,7 +587,6 @@ def skill_stats(stats: dict) -> tuple[list[SkillStat], str]:
 
 
 def competitor_rows(postings: list[dict], stats: dict, types: dict) -> tuple[list[CompetitorRow], str]:
-    """The five employers with the most ads, then one line about everyone else."""
     names, counts, pay = {}, Counter(), defaultdict(list)
     paid = {a["id"]: a["pay"] for a in stats["pay"]["ads"]}
     for p in postings:
@@ -653,7 +620,6 @@ def competitor_rows(postings: list[dict], stats: dict, types: dict) -> tuple[lis
 
 
 def stand_out_tips(postings: list[dict], stats: dict, agency: dict, work_mode: str = "") -> list[str]:
-    """Up to three gaps in the market that a hiring company could fill."""
     n, pay, tips = len(postings), stats["pay"], []
     if not n:
         return tips
@@ -671,7 +637,6 @@ def stand_out_tips(postings: list[dict], stats: dict, agency: dict, work_mode: s
     return tips[:3]
 
 
-# ---- warnings and run notes ------------------------------------------------
 WORK_MODE_WORDS = {
     "remote": (r"\bremote\b|work from home|\bwfh\b|\bhybrid\b", "remote or hybrid"),
     "hybrid": (r"\bhybrid\b", "hybrid"),
@@ -686,7 +651,6 @@ def mention_count(postings: list[dict], pattern: str) -> int:
 
 
 def filter_warnings(request: dict, postings: list[dict]) -> list[str]:
-    """Say what the user asked for that the job search could not filter on."""
     warnings, n = [], len(postings)
     mode, seniority = request.get("work_mode"), (request.get("seniority") or "").lower()
     if mode in WORK_MODE_WORDS:
@@ -706,7 +670,6 @@ FILLER_WORDS = {"a", "the", "is", "in", "as", "to", "assume", "assumed", "assumi
 
 
 def data_notes(request: dict, postings: list[dict], widened: bool = False) -> list[str]:
-    """"About this data": only the ways the ads do not match what was asked for."""
     notes, n = [], len(postings)
     seniority, mode = (request.get("seniority") or "").lower(), request.get("work_mode")
     if n and seniority in SENIORITY_TITLES:
@@ -724,7 +687,6 @@ def data_notes(request: dict, postings: list[dict], widened: bool = False) -> li
 
 
 def without_repeats(notes: list[str]) -> list[str]:
-    """Drop notes that repeat an earlier one, even in slightly different words."""
     kept, seen = [], []
     for note in notes:
         words = set(normalise(note).split()) - FILLER_WORDS
@@ -736,14 +698,11 @@ def without_repeats(notes: list[str]) -> list[str]:
 
 
 def filter_note(note: str) -> bool:
-    """True for a model "assumption" about seniority or work mode. The request line and the
-    warnings already say what was typed, and nothing is assumed when it was left empty."""
     return bool(re.search(r"seniority|junior|senior|mid.level|entry.level|remote|hybrid|on-?site|work.?mode",
                           note.lower()))
 
 
 def build_timeline(state: dict, counts: str, not_applied: list[str]) -> list[str]:
-    """Request, questions, search plan, retries, filters not applied, counts, assumptions."""
     assumptions = without_repeats(state.get("assumptions", []))
     request_notes = [a for a in assumptions if a.startswith("Used your saved")]
     plan_notes = [a for a in assumptions if a.startswith(("After your answers", "The user edited"))]
@@ -760,11 +719,8 @@ def build_timeline(state: dict, counts: str, not_applied: list[str]) -> list[str
     return lines + plan_notes + state.get("retries", []) + not_applied + [counts] + others
 
 
-# ---- writing the brief out ------------------------------------------------
-# Both files follow the five parts the assignment asks for, in its order:
-# Summary, Insights, Recommendations, Hiring outlook, Run notes.
+# ---- files: the assignment's five parts ----
 def link(label: str, url: str) -> str:
-    """A Markdown link that is safe inside a table cell."""
     label = label.replace("|", "/").replace("[", "(").replace("]", ")")
     return f"[{label}]({url})" if url else label
 
@@ -774,7 +730,6 @@ def cell(text) -> str:
 
 
 def short_summary(text: str, extra: str) -> str:
-    """Two or three sentences, as the assignment asks."""
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
     if len(sentences) < 2 and extra not in text:
         sentences.append(extra)
@@ -790,8 +745,7 @@ OUTLOOK_LIMIT = "The rating uses demand only; the number of available candidates
 
 
 def export_brief(brief: dict) -> dict:
-    """The saved and downloaded brief: a short summary with the assignment's five parts.
-    The web page keeps the full detail."""
+    """The downloaded brief: a short summary in the assignment's five parts."""
     rec, notes = brief["recommendations"], brief["run_notes"]
     band = rec["salary_band"]
 
@@ -800,7 +754,6 @@ def export_brief(brief: dict) -> dict:
     signals = [f"{m['label']}: {m['display_value']} ({m['sample_note']})" for m in brief["key_metrics"]]
     if brief["agency_note"]:
         signals.append(brief["agency_note"].rstrip("."))
-    # anything that changed what was searched belongs with the assumptions
     retries = [line for line in notes["timeline"] if line.startswith("Only ")]
     about = {"about_this_data": brief["warnings"]} if brief["warnings"] else {}
     return {
@@ -875,7 +828,6 @@ def to_markdown(brief: dict) -> str:
 
 
 def save_run(folder: str | Path, state: dict) -> Path:
-    """Write brief.json, brief.md, questions.json and the postings behind the numbers."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     brief = state["brief"]

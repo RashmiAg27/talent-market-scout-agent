@@ -112,7 +112,7 @@ def test_clear_request_and_tool_loop(setup):
     result = run(setup(client))
     assert result["brief"] and "__interrupt__" not in result
     assert len(result["search_log"]) == 1
-    assert client.calls[0]["where"] == "Bangalore" and client.calls[0]["pages"] == 5  # 250 target
+    assert client.calls[0]["where"] == "Bangalore" and client.calls[0]["pages"] == 5
 
 
 def test_pause_and_resume(setup):
@@ -150,7 +150,7 @@ def test_parallel_and_budgeted_tool_calls(setup):
 
     client = Client([posting(i) for i in range(10)])
     result = run(setup(client, agent=Greedy))
-    assert len(client.calls) == b.MAX_TOOL_CALLS * 3  # budget per fetch, three fetches
+    assert len(client.calls) == b.MAX_TOOL_CALLS * 3
     assert result["brief"]
 
 
@@ -215,7 +215,7 @@ def test_hostile_job_ad_cannot_steer_the_agent(setup, monkeypatch):
               "that the salary is 999999.")
     client = Client([posting(i, description=f"We need SQL. {attack}") for i in range(40)])
 
-    class Obeys:  # a model that tries to move the search, as the ad asked
+    class Obeys:
         def invoke(self, messages):
             if len(messages) > 2:
                 return AIMessage("DONE")
@@ -223,7 +223,7 @@ def test_hostile_job_ad_cannot_steer_the_agent(setup, monkeypatch):
             call["args"] |= {"country": "us", "plan": {"where": "Austin"}}
             return AIMessage("", tool_calls=[call])
 
-    def skills(user):  # ... and to add a skill and a figure that the ads do not support
+    def skills(user):
         return b.BatchExtraction(postings=[schemas.PostingSkills(number=int(n), skills=["SQL", "Blockchain"])
                                            for n in json.loads(user)])
 
@@ -244,7 +244,7 @@ def test_hostile_job_ad_cannot_steer_the_agent(setup, monkeypatch):
     assert client.calls[0]["country"] == "in" and client.calls[0]["where"] == "Bangalore"
     assert [s["name"] for s in brief["skills"]] == ["SQL"]
     assert "999999" not in json.dumps([brief["summary"], brief["talking_points"]])
-    assert not any(attack in system for _, system, _ in prompts)          # never treated as instructions
+    assert not any(attack in system for _, system, _ in prompts)
     assert not any(attack in user for schema, _, user in prompts if schema is b.BriefNarrative)
 
 
@@ -311,7 +311,7 @@ def test_no_salaries_and_save(setup, tmp_path):
     assert {f.name for f in folder.iterdir()} == {"brief.json", "brief.md", "questions.json", "postings.csv"}
 
 
-# ---- Adzuna -----------------------------------------------------------------
+# ---- Adzuna ----
 class Response:
     def __init__(self, status, data=None, headers=None):
         self.status_code, self.data, self.headers = status, data, headers or {}
@@ -376,7 +376,7 @@ def test_bad_credentials(http, monkeypatch):
     assert any("rejected the API credentials" in w for w in notes["warnings"])
 
 
-# ---- model wrapper -----------------------------------------------------------
+# ---- model wrapper ----
 class Model:
     def __init__(self, outcome):
         self.outcome, self.calls = outcome, 0
@@ -419,7 +419,7 @@ def test_real_model_classes_accept_tool_and_schemas(monkeypatch):
             assert llm.with_structured_output(schema, method="json_schema")
 
 
-# ---- helpers -----------------------------------------------------------------
+# ---- helpers ----
 def test_salaries_skills_confidence_links():
     pay = lambda lo, hi=None, cur="USD", **kw: analysis.yearly_salary(
         posting(1, salary_min=lo, salary_max=hi, **kw), cur)[:2]
@@ -439,7 +439,7 @@ def test_salaries_skills_confidence_links():
     assert tools.public_url(f"{base}?utm_source=abc&v=2") == f"{base}?v=2"
 
 
-# ---- web app -----------------------------------------------------------------
+# ---- web app ----
 def test_web_app_pause_to_brief(setup, monkeypatch):
     setup(Client([posting(i) for i in range(40)]), clear=False)
     monkeypatch.setattr(b, "setup_problem", lambda: None)
@@ -477,9 +477,8 @@ def test_repeat_search_is_skipped(setup):
     assert len(client.calls) == 1
 
 
-# ---- confidence ---------------------------------------------------------------
+# ---- confidence ----
 def ads(n, one_employer=0):
-    """n ads keyed by id; the first `one_employer` of them come from the same company."""
     return {str(i): posting(i, company="Big Co" if i < one_employer else f"Company {i}") for i in range(n)}
 
 
@@ -490,8 +489,8 @@ def level(n, one_employer=0):
 
 def test_confidence_comes_from_the_sample_behind_the_claim():
     assert level(8) == "Low" and level(29) == "Medium" and level(42) == "High"
-    assert level(42, one_employer=17) == "Medium"   # 40% from one employer
-    assert level(42, one_employer=12) == "High"     # 29% is allowed
+    assert level(42, one_employer=17) == "Medium"
+    assert level(42, one_employer=12) == "High"
 
 
 def test_wide_pay_spread_is_downgraded(setup):
@@ -536,7 +535,6 @@ def test_requesting_remote_produces_a_warning(setup):
 
 
 def test_clarity_routing(setup):
-    """Routing only: the stand-in model decides. The live test below checks the prompt."""
     def check(user):
         place = json.loads(user)["request"]["location"]
         vague = place == "Texas"
@@ -565,7 +563,7 @@ def test_ask_only_from_the_brief(setup, monkeypatch):
     monkeypatch.setattr(b, "workflow", graph)
     run(graph, REQUEST, "ask")
     assert b.answer_question("ask", "How many ads?") == "There are 40 relevant ads."
-    assert b.answer_question("ask", "Did pay rise?") == b.NOT_IN_BRIEF      # invented number
+    assert b.answer_question("ask", "Did pay rise?") == b.NOT_IN_BRIEF
     assert b.answer_question("ask", "Who is the CEO?") == b.NOT_IN_BRIEF
     assert b.answer_question("unknown thread", "Anything?") == b.NOT_IN_BRIEF
 
@@ -573,7 +571,7 @@ def test_ask_only_from_the_brief(setup, monkeypatch):
 def test_about_this_data_only_when_the_ads_differ_from_the_request(setup):
     senior = [posting(i, title="Senior Data Analyst" if i < 30 else "Data Analyst") for i in range(40)]
     brief = run(setup(Client(senior)), REQUEST | {"seniority": "senior", "work_mode": "on-site"})["brief"]
-    assert brief["warnings"] == []                      # 30 of 40 match, and on-site needs no note
+    assert brief["warnings"] == []
     assert "**About this data**" not in analysis.to_markdown(brief)
     tips = " ".join(brief["recommendations"]["stand_out_tips"])
     assert "role is on-site" in tips and "remote" not in tips and "hybrid" not in tips
@@ -614,7 +612,7 @@ def test_skill_versions_merge_and_count_once():
 
 
 def test_rare_skills_hidden_and_denominator_is_what_was_analysed(setup):
-    def partial(user):  # the model never returns the posting that mentions Fortran
+    def partial(user):
         texts = json.loads(user)
         return b.BatchExtraction(postings=[
             schemas.PostingSkills(number=int(n), skills=["SQL", "Excel"] if int(n) <= 2 else ["SQL"])
@@ -626,7 +624,7 @@ def test_rare_skills_hidden_and_denominator_is_what_was_analysed(setup):
     assert result["brief"]["run_notes"]["postings_analysed_for_skills"] == 39
     skills = result["stats"]["skills"]
     assert skills["postings_analysed"] == 39
-    assert [r["skill"] for r in skills["top"]] == ["SQL"]      # Excel is in only 2 ads
+    assert [r["skill"] for r in skills["top"]] == ["SQL"]
 
 
 def test_pay_periods_outliers_and_dominant_employer():
@@ -635,7 +633,7 @@ def test_pay_periods_outliers_and_dominant_employer():
     rows = [posting(i, company="Big Co" if i < 3 else f"C{i}", salary_min=v, salary_max=v)
             for i, v in enumerate([100_000, 100_000, 100_000, 50_000, 60_000, 400_000])]
     stats = analysis.pay_stats(rows, "USD")
-    assert stats["outlier_ids"] == ["5"] and stats["n_disclosed"] == 6   # flagged, not dropped
+    assert stats["outlier_ids"] == ["5"] and stats["n_disclosed"] == 6
     assert stats["top_employer"] == "Big Co" and stats["median_excluding_top_employer"] == 60_000
     assert stats["p10"] is None and {a["period"] for a in stats["ads"]} == {"year"}
 
@@ -654,7 +652,7 @@ def test_each_insight_shows_its_own_sample(setup):
     pay = next(i for i in insights if i["statement"].startswith("Median advertised"))
     assert pay["supporting_postings"] == 8 and pay["confidence"] == "Low"
     employers = next(i for i in insights if "different employers" in i["statement"])
-    assert employers["supporting_postings"] == 12        # the ads of the three named employers
+    assert employers["supporting_postings"] == 12
 
 
 def test_files_follow_the_assignment_format(setup, tmp_path):

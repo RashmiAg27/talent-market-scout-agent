@@ -10,19 +10,17 @@ from langgraph.types import Command
 
 st.set_page_config(page_title="Talent Market Scout")
 
-# On Streamlit Community Cloud the keys live in st.secrets. They must be in the
-# environment before backend.py is imported, because it creates the models on import.
+# copy st.secrets to the environment first: backend.py creates the models on import
 try:
     for name, value in st.secrets.items():
         if isinstance(value, str) and value:
             os.environ.setdefault(name, value)
-except FileNotFoundError:  # running locally with .env instead
+except FileNotFoundError:
     pass
 
 from analysis import export_brief, link  # noqa: E402
 from backend import answer_question, run_config, setup_problem, to_markdown, workflow  # noqa: E402
 
-# what to show as each node finishes
 STEPS = {
     "intake": "Request read", "check_clarity": "Request checked", "ask_user": "Answers received",
     "plan_search": "Search planned", "review_plan": "Plan approved",
@@ -34,19 +32,17 @@ STEPS = {
 
 
 def advance(value):
-    """Run the graph until it finishes or pauses. `value` is a new request or a resume."""
     config = run_config(st.session_state.thread_id)
     pauses = None
     with st.status("Working: this can take a few minutes...", expanded=True) as status:
         try:
-            # stream instead of invoke, so each finished step is shown as it happens
             for update in workflow.stream(value, config, stream_mode="updates"):
                 for node in update:
                     if node == "__interrupt__":
                         pauses = update[node]
                     else:
                         status.write(STEPS.get(node, node))
-        except Exception as exc:  # show a message instead of a traceback
+        except Exception as exc:
             status.update(label="The run failed", state="error")
             st.error(f"The run failed: {type(exc).__name__}: {exc}")
             st.stop()
@@ -109,7 +105,6 @@ def show_skills(brief):
 
 
 def show_table(rows, columns):
-    """A static table: it wraps long text, so it never scrolls sideways."""
     data = pd.DataFrame(rows)[list(columns)].rename(columns=columns)
     st.table(data.set_index(data.columns[0]))
 
@@ -195,7 +190,7 @@ def show_brief(brief):
 
     st.divider()
     markdown = to_markdown(brief)
-    # tint and coloured border so the two downloads stand out; works in light and dark themes
+    # make the two downloads stand out
     st.html("<style>[data-testid='stDownloadButton'] button {background: rgba(79, 139, 249, 0.14);"
             " border: 1px solid #4f8bf9;}</style>")
     left, right = st.columns(2)
@@ -223,7 +218,6 @@ if problem := setup_problem():
     st.error(f"Setup problem: {problem}")
     st.stop()
 
-# once there is a brief, the search form folds away so the report starts at the top
 with st.expander("New search", expanded=not brief), st.form("request"):
     role = st.text_input("Role")
     location = st.text_input("Location")
@@ -248,7 +242,7 @@ with st.expander("New search", expanded=not brief), st.form("request"):
 
 pause = st.session_state.get("waiting_for")
 
-if pause:  # the graph is waiting for a human
+if pause:
     with st.form("pause"):
         if pause["type"] == "clarify":
             st.subheader("I need a bit more detail")

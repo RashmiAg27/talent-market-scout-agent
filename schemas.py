@@ -3,10 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-# Numeric limits are enforced in Python, not in these schemas, because not every provider's
-# structured-output mode accepts constraints such as maxItems.
+# numeric limits are enforced in Python: not every provider accepts them in a schema
 
-# ---- role 1: is the request clear? ------------------------------------------
 CLARITY_PROMPT = """You check hiring requests before a job-market search.
 
 Ask a question ONLY when the answer would change which job ads are found:
@@ -50,7 +48,6 @@ class ClarityCheck(BaseModel):
     assumptions: list[str] = Field(default_factory=list, description="Interpretations you made that the user did not state")
 
 
-# ---- role 2: plan the search ------------------------------------------------
 PLAN_PROMPT = """You plan a job-board search. The API matches every word of a title against ad titles,
 so keep titles short (2-4 words) and use wording employers actually use in that country.
 "where" must be a single place name the API understands (for example "Bangalore" or "Austin"),
@@ -76,7 +73,6 @@ class SearchPlan(BaseModel):
     target_postings: int = Field(default=250, description="How many postings to aim for")
 
 
-# ---- role 3: call the search tool -------------------------------------------
 FETCH_PROMPT = """You collect job postings using the search_jobs tool.
 Call it once for each title variant in the plan (you may make several calls in one turn).
 The search area and date range are already set for you.
@@ -84,7 +80,6 @@ Each page holds up to 50 postings; choose pages so the total approaches the targ
 If a title returns very little, you may try a close synonym. When you have enough, or further
 searches add nothing new, reply with the single word DONE."""
 
-# ---- role 4: which titles are relevant? -------------------------------------
 RELEVANCE_PROMPT = """You screen job titles for a market study. Return the numbers of the titles that a
 candidate for the requested role would recognise as the same job. Include seniority variants
 and common synonyms. Exclude different professions that merely share a word (for "Data Analyst",
@@ -97,7 +92,6 @@ class RelevanceResult(BaseModel):
     relevant_numbers: list[int]
 
 
-# ---- role 5: extract skills from the ads ------------------------------------
 EXTRACT_PROMPT = """You extract required skills from job ads. For every numbered posting, list the skills,
 tools and qualifications the ad text explicitly mentions, using short standard names
 ("PostgreSQL", "Power BI", "Communication"). Do not add skills that are typical for the role but
@@ -121,7 +115,6 @@ class BatchExtraction(BaseModel):
     postings: list[PostingSkills]
 
 
-# ---- role 6: write the prose of the brief -----------------------------------
 NARRATE_PROMPT = """You write the summary and key takeaways of a talent market brief for the company
 that is hiring. Speak to them as "you" in neutral wording. Never mention a client, a customer
 success manager, or sharing or quoting the brief. If work_mode is "on-site", do not suggest remote
@@ -138,7 +131,6 @@ class BriefNarrative(BaseModel):
     talking_points: list[str] = Field(description="3-4 key takeaways for the hiring company")
 
 
-# ---- role 7: what kind of employer is each company? -------------------------
 EMPLOYER_PROMPT = """You label employers found in job ads. For each name you get a short piece of one of
 their ads. Answer "unknown" rather than guess. "staffing_agency" means a recruiter or staffing firm
 hiring for someone else. Set basis to "well_known_company" only if you know the company,
@@ -159,7 +151,6 @@ class EmployerBatch(BaseModel):
     employers: list[EmployerProfile]
 
 
-# ---- role 8: answer follow-up questions about one brief ----------------------
 ASK_PROMPT = """You answer a reader's question about one market brief. Use neutral wording, and never
 mention a client, a customer success manager or sharing. Use ONLY the brief given as JSON. Copy
 numbers exactly as they appear; do not calculate new ones. Answer in at
@@ -172,8 +163,7 @@ class BriefAnswer(BaseModel):
     answer: str = ""
 
 
-# ---- the final brief (filled by Python, not by the LLM) ---------------------
-# Field order is the order of the page, the Markdown file and the JSON file.
+# ---- the final brief: filled by Python; field order is the output order ----
 Level = Literal["High", "Medium", "Low"]
 
 
@@ -200,9 +190,9 @@ class HiringOutlook(BaseModel):
 
 
 class SalaryBand(BaseModel):
-    low: int                     # p25
+    low: int
     median: int
-    high: int                    # p75
+    high: int
     currency: str
     period: Literal["year"] = "year"
     based_on_postings: int
@@ -222,7 +212,7 @@ class Recommendation(BaseModel):
 
 class SalaryStats(BaseModel):
     currency: str
-    n: int                       # ads that state usable pay
+    n: int
     relevant: int
     disclosure_rate: float
     p10: int | None = None
@@ -235,8 +225,8 @@ class SalaryStats(BaseModel):
     outlier_posting_ids: list[str] = Field(default_factory=list)
     excluded_predicted: int = 0
     excluded_unusable: int = 0
-    summary: str                 # "Based on 8 ads that state pay (19% of ads)."
-    hidden_reason: str | None = None   # set when there is no band to show
+    summary: str
+    hidden_reason: str | None = None
 
 
 class SkillStat(BaseModel):
@@ -245,13 +235,13 @@ class SkillStat(BaseModel):
     denominator: int
     share: float
     kind: Literal["must_have", "nice_to_have", "unknown"]
-    label: str                   # "12 of 40 ads"
+    label: str
 
 
 class CompetitorRow(BaseModel):
     employer: str
     ads: int
-    pay_range: str               # or "hidden"
+    pay_range: str
     employer_type: str
 
 
@@ -269,9 +259,9 @@ class AdRow(BaseModel):
     company: str
     title: str
     posted: str
-    pay: int | None = None       # per year, in the currency of the brief
+    pay: int | None = None
     pay_display: str = "not stated"
-    pay_period: str | None = None    # the period the ad itself used
+    pay_period: str | None = None
     outlier: bool = False
     url: str
 
@@ -307,7 +297,7 @@ class MarketBrief(BaseModel):
     generated_on: str
     hiring_outlook: HiringOutlook
     key_metrics: list[KeyMetric]
-    warnings: list[str]                  # the "About this data" box
+    warnings: list[str]
     recommendations: Recommendation
     talking_points: list[str]
     salary_stats: SalaryStats

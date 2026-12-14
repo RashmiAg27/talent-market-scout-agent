@@ -1,22 +1,6 @@
-"""Talent Market Scout Agent: the LangGraph graph.
+"""The LangGraph graph. intake -> clarify (pause) -> plan -> fetch -> broaden or analyse -> brief."""
 
-Flow (same as the assignment's reference flow):
-
-    intake -> Request clear? --no--> ask_user (pause) --resume--> plan_search
-                    |yes                                              |
-                    +------------------------------------------> plan_search
-    plan_search -> (review_plan) -> fetch_postings
-    fetch_postings -> Enough postings? --too few--> broaden_search -> fetch_postings
-                              |yes, or retries used up
-                        analyse_batch (in parallel) -> merge_analysis -> write_brief
-
-Files:  schemas.py (Pydantic + prompts)   tools.py (@tool for the jobs API)
-        analysis.py (the maths)           streamlit_frontend.py (web UI)
-"""
-
-# =============================================================================
 # STEP 1: IMPORTS
-# =============================================================================
 import argparse
 import json
 import operator
@@ -51,19 +35,15 @@ from schemas import (ASK_PROMPT, CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT
                      Recommendation, RelevanceResult, RunNotes, SearchPlan, TitleStat)
 from tools import get_rate, run_search, search_jobs
 
-# =============================================================================
-# STEP 2: LOAD KEYS, CREATE THE MODELS, SETTINGS
-# =============================================================================
+# STEP 2: KEYS, MODELS, SETTINGS
 load_dotenv()
 
-# Gemini is the main model and Groq is the fallback. A model is only created when its key
-# is present, so importing this file never crashes on a missing key.
+# Gemini first, Groq as fallback. Created only if the key exists, so importing never crashes.
 model = (ChatGoogleGenerativeAI(model=os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite", max_retries=2)
          if os.getenv("GOOGLE_API_KEY") else None)
 fallback_model = (ChatGroq(model=os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b", max_retries=2)
                   if os.getenv("GROQ_API_KEY") else None)
 
-# Countries the Adzuna API covers, with the currency its salaries are quoted in.
 COUNTRIES = {
     "at": "EUR", "au": "AUD", "be": "EUR", "br": "BRL", "ca": "CAD", "ch": "CHF",
     "de": "EUR", "es": "EUR", "fr": "EUR", "gb": "GBP", "in": "INR", "it": "EUR",
@@ -73,27 +53,23 @@ COUNTRIES = {
 
 UNKNOWN_ROLE = "unspecified role"
 
-# search
-DEFAULT_TARGET = 250       # postings to aim for
+DEFAULT_TARGET = 250
 MIN_TARGET = 200
 MAX_TARGET = 300
 DEFAULT_DAYS_OLD = 30
 MAX_DAYS_OLD = 90
-MAX_TOOL_CALLS = 8         # job searches per fetch (protects the free API quota)
-MIN_RELEVANT = 30          # fewer relevant postings than this triggers broadening
-MAX_RETRIES = 2            # broaden at most twice
+MAX_TOOL_CALLS = 8         # protects the free API quota
+MIN_RELEVANT = 30
+MAX_RETRIES = 2
 
-# analysis
-BATCH_SIZE = 40            # postings per skill-extraction call
-TITLE_BATCH = 150          # titles per relevance-screening call
+BATCH_SIZE = 40
+TITLE_BATCH = 150
 
-# graph runs
-MAX_CONCURRENCY = 4        # parallel skill-extraction batches
+MAX_CONCURRENCY = 4
 MEMORY_DB = ".scout_memory.db"
 
 
 def setup_problem() -> str | None:
-    """A message if a key is missing, else None."""
     if not (os.getenv("ADZUNA_APP_ID") and os.getenv("ADZUNA_APP_KEY")):
         return "ADZUNA_APP_ID / ADZUNA_APP_KEY are not set (see .env.example)."
     if model is None and fallback_model is None:
@@ -101,11 +77,8 @@ def setup_problem() -> str | None:
     return None
 
 
-# =============================================================================
-# STEP 3: CALLING THE MODELS (schemas and prompts are in schemas.py)
-# =============================================================================
+# STEP 3: CALLING THE MODELS
 def with_fallback(runnables: list):
-    """The first runnable is used; the others take over if it fails."""
     if not runnables:
         raise RuntimeError("no LLM API key is set")
     first, *rest = runnables
@@ -113,7 +86,6 @@ def with_fallback(runnables: list):
 
 
 def ask_model(schema, system_prompt: str, user_text: str):
-    """One structured-output call. Returns an instance of `schema` or raises."""
     chain = with_fallback([m.with_structured_output(schema, method="json_schema")
                            for m in (model, fallback_model) if m is not None])
     result = chain.with_retry(stop_after_attempt=2).invoke(
@@ -127,10 +99,8 @@ def short_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {str(exc)[:200]}"
 
 
-# =============================================================================
 # STEP 4: STATE
-# =============================================================================
-# Only plain data goes in the state, so the checkpointer can save it.
+# plain data only, so the checkpointer can save it
 class AgentState(TypedDict, total=False):
     # the hiring request
     role: str               # job title, refined once the request is clear
@@ -166,13 +136,8 @@ class AgentState(TypedDict, total=False):
     warnings: Annotated[list[str], operator.add]
 
 
-# =============================================================================
-# STEP 5: NODE FUNCTIONS
-# One job each; a node returns only the keys it changes.
-# =============================================================================
-# ---- Assignment step 1: intake the request -----------------------------------
+# STEP 5: NODES (each returns only the keys it changes)
 def intake(state: AgentState, store: BaseStore):
-    """Tidy the request and apply the saved currency preference (long-term memory)."""
     fields = ("role", "location", "seniority", "work_mode", "currency", "details", "country")
     update = {f: (state.get(f) or "").strip() for f in fields}
     update["currency"] = update["currency"].upper()
@@ -184,7 +149,7 @@ def intake(state: AgentState, store: BaseStore):
     assumptions = []
     if store is not None:
         namespace = ("preferences", update["user_id"])
-        if update["currency"] == "LOCAL":          # explicit way to forget the preference
+        if update["currency"] == "LOCAL":
             store.delete(namespace, "currency")
             update["currency"] = ""
         elif update["currency"]:
@@ -196,14 +161,12 @@ def intake(state: AgentState, store: BaseStore):
     return update
 
 
-# ---- Assignment step 2: clarify with the user (human in the loop) ------------
 def check_clarity(state: AgentState):
-    """Decide whether the request is clear enough to search."""
     request = {k: state.get(k) for k in ("role", "location", "seniority", "work_mode", "details")}
     user = json.dumps({"request": request, "country_hint": state.get("country")})
     try:
         check = ask_model(ClarityCheck, CLARITY_PROMPT, user)
-    except Exception as exc:  # degrade gracefully: search for what the user typed
+    except Exception as exc:
         check = ClarityCheck(
             is_clear=bool(state.get("role") and state.get("location")),
             role=state.get("role", ""), location=state.get("location", ""),
@@ -231,8 +194,7 @@ def check_clarity(state: AgentState):
 
 
 def ask_user(state: AgentState):
-    """Human in the loop. On resume the whole node runs again from the top, so nothing
-    with a side effect may come before interrupt()."""
+    """Pauses. On resume the node reruns from the top, so no side effects before interrupt()."""
     questions = state["pending_questions"]
     answers = interrupt({"type": "clarify", "questions": questions})
 
@@ -247,9 +209,7 @@ def ask_user(state: AgentState):
     }
 
 
-# ---- Assignment step 3: plan and gather postings -----------------------------
 def plan_search(state: AgentState):
-    """Settle the role and place (using any answers), then choose titles and date range."""
     request = {k: state.get(k) for k in ("role", "location", "country", "seniority", "work_mode")}
     answers = state.get("clarifying_qa", [])
     warnings = []
@@ -269,7 +229,6 @@ def plan_search(state: AgentState):
         assumptions.append(f"After your answers, searched for '{role}' in '{location}'.")
 
     data = plan.model_dump(exclude={"role", "location", "country_code", "assumptions"})
-    # keep the model's numbers inside sensible limits
     data["title_variants"] = [t for t in data["title_variants"] if t.strip()][:4] or [role]
     data["max_days_old"] = min(max(data["max_days_old"] or DEFAULT_DAYS_OLD, 7), MAX_DAYS_OLD)
     data["target_postings"] = min(max(data["target_postings"] or DEFAULT_TARGET, MIN_TARGET), MAX_TARGET)
@@ -298,7 +257,6 @@ def parse_plan_edits(text: str) -> dict:
 
 
 def review_plan(state: AgentState):
-    """Second pause: approve or edit the plan before spending API calls."""
     plan = dict(state["search_plan"])
     reply = interrupt({"type": "plan", "plan": {k: plan[k] for k in PLAN_FIELDS}})
     edits = parse_plan_edits(reply) if isinstance(reply, str) else (reply or {})
@@ -310,7 +268,6 @@ def review_plan(state: AgentState):
 
 
 def agent_llm():
-    """The model that is allowed to call the search tool."""
     return with_fallback([m.bind_tools([search_jobs])
                           for m in (model, fallback_model) if m is not None])
 
@@ -321,7 +278,6 @@ def keyword_match(title: str, wanted: list[str]) -> bool:
 
 
 def screen_relevance(state: AgentState, postings: list[dict]) -> dict:
-    """Judge each distinct title once. Cheaper than judging every posting."""
     verdicts = dict(state.get("title_verdicts", {}))
     new = sorted({normalise(p["title"]) for p in postings} - verdicts.keys())
     warnings = []
@@ -374,7 +330,7 @@ def fetch_postings(state: AgentState):
                 args = {**call["args"], "plan": plan, "country": country}
                 try:
                     result = search_jobs.invoke({**call, "args": args})
-                except Exception as exc:  # bad arguments from the model
+                except Exception as exc:
                     messages.append(ToolMessage(f"Invalid call: {exc}", tool_call_id=call["id"]))
                     continue
                 messages.append(result)
@@ -386,7 +342,6 @@ def fetch_postings(state: AgentState):
         model_failed = True
         warnings.append(f"Model-driven search failed ({type(exc).__name__}).")
 
-    # if the model failed or called nothing, run the rest of the plan ourselves
     if model_failed or not logs:
         warnings.append("Ran the remaining search plan directly, without the model.")
         searched = {entry["title"].lower() for entry in logs}
@@ -404,8 +359,7 @@ def fetch_postings(state: AgentState):
 
 
 def broaden_search(state: AgentState):
-    """A fixed ladder, so behaviour is predictable: first more titles and older ads,
-    then a wider area."""
+    """A fixed ladder: more titles and older ads, then a wider area."""
     retry = state.get("retry_count", 0) + 1
     plan = dict(state["search_plan"])
     found = len(state.get("relevant_ids", []))
@@ -426,19 +380,16 @@ def broaden_search(state: AgentState):
     return {"search_plan": plan, "retry_count": retry, "retries": [note]}
 
 
-# ---- Assignment step 4: analyse the market, in batches -----------------------
 def relevant_postings(state: AgentState) -> list[dict]:
     wanted = set(state.get("relevant_ids", []))
     return [p for p in state.get("postings", []) if p["id"] in wanted]
 
 
 def analyse_batch(payload: dict):
-    """Extract skills from one batch of postings. Many of these run in parallel."""
     batch = payload["batch"]
-    # short numbers instead of long ids: fewer tokens and fewer copy mistakes
     texts = {i: f"{p['title']}. {p['description'][:800]}" for i, p in enumerate(batch, 1)}
     found, error = {}, None
-    for _ in range(2):  # models sometimes skip postings: ask once more for those
+    for _ in range(2):  # models sometimes skip postings, so ask again
         missing = {i: text for i, text in texts.items() if i not in found}
         if not missing:
             break
@@ -484,7 +435,6 @@ def merge_analysis(state: AgentState):
     if dropped:
         assumptions.append(f"Discarded {dropped} extracted skill mentions not found in the ad text.")
 
-    # one currency for the whole brief
     local = COUNTRIES.get(state.get("country"), "USD")
     currency, rate = local, 1.0
     wanted = state.get("currency")
@@ -518,12 +468,12 @@ def merge_analysis(state: AgentState):
         warnings.append(f"Too few ads state pay to give a reliable figure: {pay['n_disclosed']} of "
                         f"{len(postings)}.")
 
-    # the job board's own count for the main title, latest search area: used by the outlook rule
+    # the job board's own count, used by the outlook rule
     plan = state.get("search_plan", {})
     log = [e for e in state.get("search_log", []) if "count" in e]
     primary = (plan.get("title_variants") or [state.get("role", "")])[0]
     counts = [e["count"] for e in log if e["title"].lower() == primary.lower()]
-    if not counts and log:  # the model searched a different wording: use its first search
+    if not counts and log:
         counts, primary = [log[0]["count"]], log[0]["title"]
     reported = counts[-1] if counts else 0
 
@@ -544,13 +494,11 @@ def merge_analysis(state: AgentState):
     return {"stats": stats, "warnings": warnings, "assumptions": assumptions}
 
 
-# ---- Assignment step 5: generate the market brief ----------------------------
 def numbers_in(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")))
 
 
 def classify_employers(postings: list[dict]) -> tuple[list[dict], list[str]]:
-    """One batched call for all the unique employers. (profiles, warnings)"""
     employers = {}
     for p in postings:
         if p["company"]:
@@ -601,7 +549,6 @@ def write_brief(state: AgentState):
 
     rating, reason = hiring_outlook(stats, days, seniority)
     title, title_evidence = recommended_title(stats["titles"], role, seniority, len(postings))
-    # skills the ads call required come first, then the most common
     lead = [s["skill"] for s in sorted(stats["skills"]["top"], key=lambda s: s["kind"] != "must_have")][:5]
     band = salary_band(stats, by_id, widened)
     pay_numbers = salary_stats(stats)
@@ -625,7 +572,7 @@ def write_brief(state: AgentState):
                             pay_note, f"Lead with: {', '.join(lead) or 'not enough data on skills'}."])
         narrative, failed = write_narrative(facts, template)
         warnings += failed
-    else:  # nothing to write about, so do not ask the model
+    else:
         nothing = (f"No relevant job postings were retrieved for {role} in {location}, so no "
                    f"market conclusions can be drawn. See the run notes for what was searched.")
         narrative = BriefNarrative(summary=nothing, talking_points=[nothing])
@@ -674,12 +621,10 @@ def write_brief(state: AgentState):
     return {"brief": brief.model_dump()}
 
 
-# ---- follow-up questions about a finished brief (not a graph node) ------------
 NOT_IN_BRIEF = "I don't have that in this brief."
 
 
 def answer_question(thread_id: str, question: str) -> str:
-    """One model call over the brief kept in this thread's state. No job searches."""
     brief = workflow.get_state(run_config(thread_id)).values.get("brief")
     if not brief or not question.strip():
         return NOT_IN_BRIEF
@@ -688,15 +633,12 @@ def answer_question(thread_id: str, question: str) -> str:
         reply = ask_model(BriefAnswer, ASK_PROMPT, f"BRIEF:\n{context}\n\nQUESTION: {question.strip()}")
     except Exception as exc:
         return f"The question could not be answered ({short_error(exc)})."
-    # the same guard as the brief itself: no number that the brief does not contain
     if not reply.found or numbers_in(reply.answer) - numbers_in(context):
         return NOT_IN_BRIEF
     return reply.answer.strip() or NOT_IN_BRIEF
 
 
-# =============================================================================
-# STEP 6: ROUTER FUNCTIONS (the conditional edges)
-# =============================================================================
+# STEP 6: ROUTERS
 def route_after_clarity(state: AgentState) -> Literal["ask_user", "plan_search"]:
     return "ask_user" if state.get("pending_questions") else "plan_search"
 
@@ -706,10 +648,9 @@ def route_after_plan(state: AgentState) -> Literal["review_plan", "fetch_posting
 
 
 def route_enough(state: AgentState):
-    """"Enough postings?": broaden and fetch again (at most twice), or analyse in batches."""
     stop = (len(state.get("relevant_ids", [])) >= MIN_RELEVANT
             or state.get("retry_count", 0) >= MAX_RETRIES
-            or any(entry.get("fatal") for entry in state.get("search_log", []))  # bad credentials
+            or any(entry.get("fatal") for entry in state.get("search_log", []))
             or not state.get("country_supported", True))
     if not stop:
         return "broaden_search"
@@ -717,14 +658,11 @@ def route_enough(state: AgentState):
     postings = relevant_postings(state)
     if not postings:
         return "merge_analysis"
-    # Send: one analyse_batch run per BATCH_SIZE postings, all in parallel
     return [Send("analyse_batch", {"batch": postings[i:i + BATCH_SIZE], "index": i // BATCH_SIZE})
             for i in range(0, len(postings), BATCH_SIZE)]
 
 
-# =============================================================================
-# STEP 7: BUILD THE GRAPH
-# =============================================================================
+# STEP 7: GRAPH
 graph = StateGraph(AgentState)
 
 graph.add_node("intake", intake)
@@ -742,21 +680,21 @@ graph.add_edge(START, "intake")
 graph.add_edge("intake", "check_clarity")
 # decision 1: request clear?
 graph.add_conditional_edges("check_clarity", route_after_clarity)
-graph.add_edge("ask_user", "plan_search")          # resume with the answers
+graph.add_edge("ask_user", "plan_search")
 graph.add_conditional_edges("plan_search", route_after_plan)
 graph.add_edge("review_plan", "fetch_postings")
 # decision 2: enough postings?
 graph.add_conditional_edges("fetch_postings", route_enough,
                             ["broaden_search", "analyse_batch", "merge_analysis"])
-graph.add_edge("broaden_search", "fetch_postings")  # fetch again
+graph.add_edge("broaden_search", "fetch_postings")
 graph.add_edge("analyse_batch", "merge_analysis")
 graph.add_edge("merge_analysis", "write_brief")
 graph.add_edge("write_brief", END)
 
-# short-term memory: the checkpointer keeps a paused run, one per thread_id
+# short-term memory: paused runs, one per thread_id
 checkpointer = MemorySaver()
 
-# long-term memory: a Store on SQLite keeps preferences between runs
+# long-term memory: preferences kept between runs
 connection = sqlite3.connect(MEMORY_DB, check_same_thread=False, isolation_level=None)
 store = SqliteStore(connection)
 store.setup()
@@ -769,11 +707,8 @@ def run_config(thread_id: str) -> dict:
             "max_concurrency": MAX_CONCURRENCY}
 
 
-# =============================================================================
-# STEP 8: RUN FROM THE TERMINAL     python backend.py "Data Analyst" "Bangalore"
-# =============================================================================
+# STEP 8: TERMINAL   python backend.py "Data Analyst" "Bangalore"
 def ask_in_terminal(payload: dict):
-    """Turn one interrupt into the value the graph is resumed with."""
     if payload["type"] == "plan":
         print("\nSearch plan:")
         for key, value in payload["plan"].items():
@@ -784,7 +719,7 @@ def ask_in_terminal(payload: dict):
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")  # non-ASCII text on Windows consoles
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Talent Market Scout Agent")
     parser.add_argument("role")
     parser.add_argument("location")
@@ -807,7 +742,7 @@ if __name__ == "__main__":
     result = workflow.invoke(request, config)
     while "__interrupt__" in result:
         answer = ask_in_terminal(result["__interrupt__"][0].value)
-        result = workflow.invoke(Command(resume=answer), config)  # same thread: resumes
+        result = workflow.invoke(Command(resume=answer), config)
 
     print("\n" + to_markdown(result["brief"]))
     if args.save:
