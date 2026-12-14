@@ -2,28 +2,28 @@
   "role": "Data Analyst",
   "location": "Bangalore",
   "generated_on": "2026-12-14",
-  "summary": "We found 55 relevant postings across 49 different employers for Data Analyst in Bangalore. The market outlook is competitive based on the available job postings.",
+  "summary": "You are competing with 49 different employers for Data Analyst talent in Bangalore across 56 relevant postings. The market outlook is competitive as you search for qualified candidates.",
   "insights": [
     {
       "dimension": "demand",
-      "finding": "55 relevant postings were found and analysed.",
+      "finding": "56 relevant postings were found and analysed.",
       "confidence": "High",
-      "postings_count": 55,
-      "confidence_reason": "55 ads"
+      "postings_count": 56,
+      "confidence_reason": "56 ads"
     },
     {
       "dimension": "demand",
-      "finding": "'Data Analyst' is the most used title: 26 of 55 ads.",
+      "finding": "'Data Analyst' is the most used title: 26 of 56 ads.",
       "confidence": "High",
-      "postings_count": 55,
-      "confidence_reason": "55 ads"
+      "postings_count": 56,
+      "confidence_reason": "56 ads"
     },
     {
       "dimension": "demand",
       "finding": "38% of ads were posted in the last 7 days; the median ad is 10 days old.",
       "confidence": "High",
-      "postings_count": 55,
-      "confidence_reason": "55 ads"
+      "postings_count": 56,
+      "confidence_reason": "56 ads"
     },
     {
       "dimension": "demand",
@@ -34,75 +34,83 @@
     },
     {
       "dimension": "demand",
-      "finding": "4 of 55 ads are from staffing agencies.",
+      "finding": "8 of 56 ads are from staffing agencies.",
       "confidence": "Medium",
-      "postings_count": 55,
-      "confidence_reason": "55 ads; employer type is the model's judgement"
+      "postings_count": 56,
+      "confidence_reason": "56 ads; employer type is the model's judgement"
     },
     {
       "dimension": "compensation",
-      "finding": "Not enough ads state pay to give a range (4 of 55; at least 5 are needed).",
+      "finding": "Not enough ads state pay to give a range (4 of 56; at least 5 are needed).",
       "confidence": "Low",
       "postings_count": 4,
       "confidence_reason": "4 ads"
     },
     {
       "dimension": "compensation",
-      "finding": "7% of relevant ads (4 of 55) state usable employer pay.",
+      "finding": "7% of relevant ads (4 of 56) state usable employer pay.",
       "confidence": "High",
-      "postings_count": 55,
-      "confidence_reason": "55 ads"
+      "postings_count": 56,
+      "confidence_reason": "56 ads"
     },
     {
       "dimension": "skills",
-      "finding": "SQL is requested in 9% of ads (5 of 55).",
-      "confidence": "Low",
-      "postings_count": 55,
-      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
+      "finding": "Data Analysis is requested in 12% of ads (7 of 56).",
+      "confidence": "Medium",
+      "postings_count": 56,
+      "confidence_reason": "56 ads; mentioned in under 15% of ads"
     },
     {
       "dimension": "skills",
-      "finding": "Artificial Intelligence is requested in 7% of ads (4 of 55).",
+      "finding": "SQL is requested in 9% of ads (5 of 56).",
       "confidence": "Low",
-      "postings_count": 55,
-      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
+      "postings_count": 56,
+      "confidence_reason": "56 ads; mentioned in under 15% of ads; 2 from one employer"
     },
     {
       "dimension": "skills",
-      "finding": "Data Analysis is requested in 7% of ads (4 of 55).",
+      "finding": "Artificial Intelligence is requested in 7% of ads (4 of 56).",
       "confidence": "Low",
-      "postings_count": 55,
-      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
+      "postings_count": 56,
+      "confidence_reason": "56 ads; mentioned in under 15% of ads; 2 from one employer"
     },
     {
       "dimension": "skills",
-      "finding": "Business Intelligence is requested in 5% of ads (3 of 55).",
+      "finding": "Data Science is requested in 7% of ads (4 of 56).",
+      "confidence": "Medium",
+      "postings_count": 56,
+      "confidence_reason": "56 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "Business Intelligence is requested in 5% of ads (3 of 56).",
       "confidence": "Low",
-      "postings_count": 55,
-      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
+      "postings_count": 56,
+      "confidence_reason": "56 ads; mentioned in under 15% of ads; 2 from one employer"
     }
   ],
   "recommendations": {
     "suggested_job_title": "Data Analyst",
     "salary_band": null,
-    "salary_note": "Not enough ads state pay to give a range: 4 of 55, and at least 5 are needed.",
+    "salary_note": "Not enough ads state pay to give a range: 4 of 56, and at least 5 are needed.",
     "top_skills": [
       "SQL",
-      "Artificial Intelligence",
       "Data Analysis",
+      "Artificial Intelligence",
+      "Data Science",
       "Business Intelligence"
     ]
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "49 employers are advertising 55 relevant roles, and 4 of those ads show pay.",
+    "reason": "49 employers are advertising 56 relevant roles, and 4 of those ads show pay.",
     "what_it_means": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
     "signals": [
-      "Relevant ads found: 55 (49 employers)",
+      "Relevant ads found: 56 (49 employers)",
       "Median advertised pay: Not enough data (4 ads)",
-      "Ads that show pay: 7% (4 of 55 ads)",
+      "Ads that show pay: 7% (4 of 56 ads)",
       "Posted in last 7 days: 38% (median 10 days old)",
-      "4 of 55 ads are from staffing agencies"
+      "8 of 56 ads are from staffing agencies"
     ],
     "limitation": "The rating uses demand only; the number of available candidates is not measured."
   },
@@ -110,12 +118,12 @@
     "questions_and_answers": [],
     "postings_analysed": {
       "fetched": 184,
-      "relevant": 55,
-      "read_for_skills": 55,
+      "relevant": 56,
+      "read_for_skills": 56,
       "with_stated_pay": 4
     },
     "assumptions": [
-      "Assumed Bangalore, India",
+      "Assuming Bangalore means Bengaluru, India",
       "Pay is the midpoint of each ad's range, per year (hourly x 2080, daily x 260, weekly x 52, monthly x 12)."
     ]
   },

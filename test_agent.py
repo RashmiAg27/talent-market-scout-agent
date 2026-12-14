@@ -532,6 +532,19 @@ def test_ask_only_from_the_brief(setup, monkeypatch):
     assert b.answer_question("unknown thread", "Anything?") == b.NOT_IN_BRIEF
 
 
+def test_about_this_data_only_when_the_ads_differ_from_the_request(setup):
+    senior = [posting(i, title="Senior Data Analyst" if i < 30 else "Data Analyst") for i in range(40)]
+    brief = run(setup(Client(senior)), REQUEST | {"seniority": "senior", "work_mode": "on-site"})["brief"]
+    assert brief["warnings"] == []                      # 30 of 40 match, and on-site needs no note
+    assert "**About this data**" not in analysis.to_markdown(brief)
+    tips = " ".join(brief["recommendations"]["stand_out_tips"])
+    assert "role is on-site" in tips and "remote" not in tips and "hybrid" not in tips
+    few = [posting(i, title="Junior Data Analyst" if i < 5 else "Data Analyst") for i in range(40)]
+    brief = run(setup(Client(few)), REQUEST | {"seniority": "junior"}, "t2")["brief"]
+    assert brief["warnings"] == ["Only 5 of 40 ads are junior-level by their title, so some figures "
+                                 "include other levels."]
+
+
 def test_titles_come_from_the_ads(setup):
     assert analysis.clean_title("Sr. Data Analyst II - Pune (Job ID 42)") == "Data Analyst"
     rows = [posting(i, title="Junior Data Analyst" if i < 30 else "BI Analyst") for i in range(40)]
@@ -619,8 +632,11 @@ def test_files_follow_the_assignment_format(setup, tmp_path):
     assert set(saved["hiring_outlook"]) == {"rating", "reason", "what_it_means", "signals", "limitation"}
     assert set(saved["recommendations"]) == {"suggested_job_title", "salary_band", "salary_note",
                                              "top_skills"}
-    assert set(saved["run_notes"]) == {"questions_and_answers", "postings_analysed", "assumptions"}
-    assert any("cannot filter by work mode" in a for a in saved["run_notes"]["assumptions"])
+    assert set(saved["run_notes"]) == {"questions_and_answers", "postings_analysed", "assumptions",
+                                       "about_this_data"}
+    assert saved["run_notes"]["about_this_data"] == [
+        "Remote work can't be filtered in the source data; 0 of 40 ads mention remote or hybrid."]
+    assert "**About this data**" in analysis.to_markdown(brief)
     assert 2 <= len([x for x in saved["summary"].split(". ") if x]) <= 3
     text = analysis.to_markdown(brief)
     headings = [line for line in text.splitlines() if line.startswith("## ")]

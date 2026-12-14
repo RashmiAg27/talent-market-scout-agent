@@ -2,8 +2,8 @@ id,title,company,location,created,salary_min,salary_max,salary_is_predicted,url
 5983734064,Data Analyst,Smiths Detection,"Bangalore, Karnataka",2026-12-01T07:05:49Z,,,False,https://www.adzuna.in/details/5983734064?utm_medium=api
 5969568911,Data Analyst,Eurofins GSC IT DC,"Bangalore, Karnataka",2026-11-18T06:48:50Z,,,False,https://www.adzuna.in/details/5969568911?utm_medium=api
 5987233012,Sr. Data Analyst,Time Hack Consulting,"Bangalore, Karnataka",2026-12-03T09:40:21Z,1200000,2000000,False,https://www.adzuna.in/details/5987233012?utm_medium=api
-5988869393,Senior Data Analyst,Eurofins GSC IT DC,"Bangalore, Karnataka",2026-12-04T07:24:41Z,,,False,https://www.adzuna.in/details/5988869393?utm_medium=api
 5996767200,Senior Data Analyst,Smiths Detection,"Bangalore, Karnataka",2026-12-10T07:20:23Z,,,False,https://www.adzuna.in/details/5996767200?utm_medium=api
+5988869393,Senior Data Analyst,Eurofins GSC IT DC,"Bangalore, Karnataka",2026-12-04T07:24:41Z,,,False,https://www.adzuna.in/details/5988869393?utm_medium=api
 5972408749,Data Analyst,Aditi Tech Consulting Private Limited,"Bangalore, Karnataka",2026-11-20T09:41:04Z,,,False,https://www.adzuna.in/details/5972408749?utm_medium=api
 5972370915,Data Analyst,Gururo,"Bangalore, Karnataka",2026-11-20T09:33:51Z,,,False,https://www.adzuna.in/details/5972370915?utm_medium=api
 5987239980,Data Analyst,ascendion,"Bangalore, Karnataka",2026-12-03T09:43:44Z,,,False,https://www.adzuna.in/details/5987239980?utm_medium=api
@@ -15,7 +15,6 @@ id,title,company,location,created,salary_min,salary_max,salary_is_predicted,url
 6000804540,Data Analyst,Insight Global,"Bangalore, Karnataka",2026-12-12T12:46:12Z,,,False,https://www.adzuna.in/details/6000804540?utm_medium=api
 6001461608,Data Analyst,Cisco,"Bangalore, Karnataka",2026-12-12T22:34:04Z,,,False,https://www.adzuna.in/details/6001461608?utm_medium=api
 6002220974,Data Analyst,Target,"Bangalore, Karnataka",2026-12-13T12:48:43Z,,,False,https://www.adzuna.in/details/6002220974?utm_medium=api
-5988869388,BI/Data Analyst - Power Platform,Eurofins GSC IT DC,"Bangalore, Karnataka",2026-12-04T07:24:41Z,,,False,https://www.adzuna.in/details/5988869388?utm_medium=api
 5973111570,AI Data Analyst,Rockwell Automation,"Bangalore, Karnataka",2026-11-20T22:34:58Z,,,False,https://www.adzuna.in/details/5973111570?utm_medium=api
 5970531286,Senior Data Analyst,Noora Health,"Indiranagar, Bangalore",2026-11-18T22:11:44Z,,,False,https://www.adzuna.in/details/5970531286?utm_medium=api
 5986177203,(Senior) Data Analyst,Euromonitor,"Bangalore, Karnataka",2026-12-02T18:18:10Z,,,False,https://www.adzuna.in/details/5986177203?utm_medium=api
@@ -27,6 +26,7 @@ id,title,company,location,created,salary_min,salary_max,salary_is_predicted,url
 5996252513,Data Analyst II,MiQ,"Bangalore, Karnataka",2026-12-09T22:13:58Z,,,False,https://www.adzuna.in/details/5996252513?utm_medium=api
 5997996462,Senior Data Analyst,Scripbox,"Richmond Town, Bangalore",2026-12-10T20:50:04Z,1100000,1800000,False,https://www.adzuna.in/details/5997996462?utm_medium=api
 6000814523,Sr. Data Analyst,Stanley Black and Decker,"Koramangala, Bangalore",2026-12-12T12:47:34Z,,,False,https://www.adzuna.in/details/6000814523?utm_medium=api
+5988869388,BI/Data Analyst - Power Platform,Eurofins GSC IT DC,"Bangalore, Karnataka",2026-12-04T07:24:41Z,,,False,https://www.adzuna.in/details/5988869388?utm_medium=api
 5975254354,Blockchain Reference Data Analyst,Lukka,"Bangalore, Karnataka",2026-11-22T22:25:15Z,,,False,https://www.adzuna.in/details/5975254354?utm_medium=api
 6000805333,Clinical Data Analyst II,Labcorp,"Bangalore, Karnataka",2026-12-12T12:46:18Z,,,False,https://www.adzuna.in/details/6000805333?utm_medium=api
 5993596793,Data Operation Analyst,Acme Services Private Limited,"Richmond Town, Bangalore",2026-12-08T00:28:53Z,1900000,2000000,False,https://www.adzuna.in/details/5993596793?utm_medium=api
@@ -53,4 +53,5 @@ id,title,company,location,created,salary_min,salary_max,salary_is_predicted,url
 5989225267,"Senior Analyst, Data Automation",J&J Family of Companies,"Bangalore, Karnataka",2026-12-04T12:44:36Z,,,False,https://www.adzuna.in/details/5989225267?utm_medium=api
 5989815714,"Senior Analyst, Data Automation",Johnson & Johnson,"Bangalore, Karnataka",2026-12-04T22:34:19Z,,,False,https://www.adzuna.in/details/5989815714?utm_medium=api
 5979867013,Lead Data Management Analyst(UR Regulatory Reporting) - R01571480,Brillio,"Bangalore, Karnataka",2026-11-26T22:25:06Z,,,False,https://www.adzuna.in/details/5979867013?utm_medium=api
+5978634946,Data Management Financial Controller-Analyst,JPMorganChase,"Bangalore, Karnataka",2026-11-25T22:20:21Z,,,False,https://www.adzuna.in/details/5978634946?utm_medium=api
 6002220781,"Senior Analyst, EDT Data Operations",Stryker,"Bangalore, Karnataka",2026-12-13T12:48:25Z,,,False,https://www.adzuna.in/details/6002220781?utm_medium=api

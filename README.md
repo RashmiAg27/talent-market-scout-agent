@@ -63,17 +63,17 @@ page shows the same brief with the full evidence, in this order:
 
 1. **Hiring outlook**: the rating and the one reason behind it.
 2. **Key numbers**: each card carries a confidence level and the sample behind it.
-3. **Read before sharing**: anything that could mislead a client, such as thin pay data or a filter
-   the job search could not apply. It is hidden when there is nothing to say.
-4. **What to tell the client**: job title, salary band, lead skills, ways to stand out, and talking
-   points with a copy button.
-5. **Pay, skills, competitors, titles**: the evidence behind that advice.
-6. **All insights, ads behind the numbers, run notes**: closed by default. Every figure traces back
-   to the ads listed there.
+3. **About this data**: shown only when the ads do not match the request, for example few ads at
+   the requested level, or remote and hybrid work, which the job search cannot filter.
+4. **Recommendations**: job title, salary band, lead skills, how to make your ad stand out, and key
+   takeaways with a copy button.
+5. **Pay, skills, who else is hiring, titles**: the evidence behind that advice.
+6. **All insights, source job ads, run notes**: closed by default. Every figure traces back to the
+   ads listed there.
 
-A number is only as good as its confidence level. **Low** means "do not quote this to a client
-without checking another source". Under **Ask about this brief** you can put follow-up questions;
-answers come only from that brief, and no new job searches are made.
+A number is only as good as its confidence level. **Low** means "check another source before relying
+on this". Under **Ask about this brief** you can put follow-up questions; answers come only from that
+brief, and no new job searches are made.
 
 ## Run the tests
 
@@ -167,9 +167,9 @@ to a yearly amount (hourly × 2080, daily × 260, weekly × 52, monthly × 12). 
 cannot be told is excluded, not guessed. Other currencies are converted with the ECB rate from
 [Frankfurter](https://frankfurter.dev).
 
-**Traceability.** `--save` also writes `postings.csv`, the ads behind the numbers.
+**Traceability.** `--save` also writes `postings.csv`, the source job ads.
 The brief lists every relevant ad, and each insight points to example ads by id. The model's
-talking points are rejected if they contain a number that is not in the facts.
+key takeaways are rejected if they contain a number that is not in the facts.
 
 ## Failure handling
 

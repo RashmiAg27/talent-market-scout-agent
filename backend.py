@@ -39,7 +39,7 @@ from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
 from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows, agency_insight,
-                      agency_stats, brief_title, build_insights, build_timeline, competitor_rows,
+                      agency_stats, brief_title, build_insights, build_timeline, competitor_rows, data_notes,
                       count_skills, dedupe, demand_stats, filter_warnings, grounded, hiring_outlook,
                       key_metrics, money, normalise, pay_stats, recommended_title, salary_band,
                       salary_stats, save_run, short_date, skill_stats, stand_out_tips, title_stats,
@@ -515,7 +515,8 @@ def merge_analysis(state: AgentState):
         warnings.append(f"{len(pay['outlier_ids'])} {'ad states' if one else 'ads state'} pay above "
                         f"{OUTLIER_MULTIPLE} times the median; kept and marked in the evidence.")
     if postings and pay["n_disclosed"] < MIN_PAY_FOR_BAND:
-        warnings.append(f"Do not quote a salary: only {pay['n_disclosed']} of {len(postings)} ads state pay.")
+        warnings.append(f"Too few ads state pay to give a reliable figure: {pay['n_disclosed']} of "
+                        f"{len(postings)}.")
 
     # the job board's own count for the main title, latest search area: used by the outlook rule
     plan = state.get("search_plan", {})
@@ -607,11 +608,11 @@ def write_brief(state: AgentState):
     pay_note = (f"Offer {band.display}, the middle 50% of {pay['n_disclosed']} ads that state pay."
                 if band else pay_numbers.hidden_reason)
     metrics = key_metrics(stats, by_id, band, widened)
-    tips = stand_out_tips(postings, stats, agency)
+    tips = stand_out_tips(postings, stats, agency, work_mode)
 
     if postings:
         facts = json.dumps({
-            "role": role, "location": location, "seniority": seniority,
+            "role": role, "location": location, "seniority": seniority, "work_mode": work_mode,
             "key_numbers": [f"{m.label}: {m.display_value} ({m.sample_note})" for m in metrics],
             "findings": [{"finding": i.statement, "confidence": i.confidence} for i in insights],
             "job_title": title, "salary_advice": pay_note,
@@ -641,7 +642,10 @@ def write_brief(state: AgentState):
         meta_line=(f"Market brief · {short_date(today)} · ads from the last {days} days · source: Adzuna"),
         role=role, location=location, seniority=seniority, work_mode=work_mode, generated_on=today,
         hiring_outlook=HiringOutlook(rating=rating, reason=reason),
-        key_metrics=metrics, warnings=warnings,
+        key_metrics=metrics,
+        # the page shows only mismatches with the request; run notes keep every warning
+        warnings=data_notes(state, postings, widened)
+                 + [w for w in state.get("warnings", []) if "exchange rate" in w],
         recommendations=Recommendation(
             job_title=title, title_evidence=title_evidence, salary_band=band, salary_note=pay_note,
             lead_skills=lead, stand_out_tips=tips),

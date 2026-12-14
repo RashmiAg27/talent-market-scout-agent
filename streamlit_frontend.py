@@ -131,10 +131,10 @@ def show_brief(brief):
         column.badge(f"{metric['confidence']} · {metric['sample_note']}", color=BADGE[metric["confidence"]])
 
     if brief["warnings"]:
-        st.warning("**Read before sharing**\n\n" + "\n".join(f"- {w}" for w in brief["warnings"]))
+        st.info("**About this data**\n\n" + "\n".join(f"- {w}" for w in brief["warnings"]))
 
     with st.container(border=True):
-        st.subheader("What to tell the client")
+        st.subheader("Recommendations")
         st.markdown(f"**Job title:** {rec['job_title']}")
         st.caption(rec["title_evidence"])
         if band := rec["salary_band"]:
@@ -144,14 +144,15 @@ def show_brief(brief):
             st.markdown(f"**Salary band:** {rec['salary_note']}")
         st.markdown(f"**Lead skills:** {', '.join(rec['lead_skills']) or 'not enough data'}")
         if rec["stand_out_tips"]:
-            st.markdown("**How to stand out**\n\n" + "\n".join(f"- {t}" for t in rec["stand_out_tips"]))
-        st.markdown("**Talking points**")
+            st.markdown("**How to make your ad stand out**\n\n"
+                        + "\n".join(f"- {t}" for t in rec["stand_out_tips"]))
+        st.markdown("**Key takeaways**")
         st.code("\n".join(f"- {p}" for p in brief["talking_points"]), language=None, wrap_lines=True)
 
     show_pay(brief)
     show_skills(brief)
 
-    st.subheader("Who you're competing with")
+    st.subheader("Who else is hiring")
     if brief["competitors"]:
         show_table(brief["competitors"], {"employer": "Employer", "ads": "Ads",
                                           "pay_range": "Pay a year", "employer_type": "Type"})
@@ -173,7 +174,7 @@ def show_brief(brief):
             for ad in (ads[i] for i in insight["evidence_posting_ids"] if i in ads):
                 st.markdown(f"- {link(' · '.join([ad['company'], ad['title'], ad['posted']]), ad['url'])}")
 
-    with st.expander(f"Ads behind the numbers ({len(brief['ads'])})"):
+    with st.expander(f"Source job ads ({len(brief['ads'])})"):
         if brief["ads"]:
             st.dataframe(
                 pd.DataFrame(brief["ads"])[["company", "title", "posted", "pay_display", "url"]],

@@ -1,10 +1,10 @@
 [
   {
-    "question": "What kind of engineer are you looking for? (e.g., Software Engineer, Mechanical Engineer, Civil Engineer)",
+    "question": "What kind of engineer are you looking for? (e.g., Software Engineer, Civil Engineer, Mechanical Engineer)",
     "answer": "software engineer"
   },
   {
-    "question": "Which city in Texas would you like to search in? (e.g., Austin, Dallas, Houston)",
+    "question": "Which city in Texas would you like to search in? (e.g., Austin, Houston, Dallas)",
     "answer": "austin"
   }
 ]

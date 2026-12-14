@@ -652,17 +652,19 @@ def competitor_rows(postings: list[dict], stats: dict, types: dict) -> tuple[lis
     return rows, note
 
 
-def stand_out_tips(postings: list[dict], stats: dict, agency: dict) -> list[str]:
-    """Up to three gaps in the market that the client could fill."""
+def stand_out_tips(postings: list[dict], stats: dict, agency: dict, work_mode: str = "") -> list[str]:
+    """Up to three gaps in the market that a hiring company could fill."""
     n, pay, tips = len(postings), stats["pay"], []
     if not n:
         return tips
     if pay["disclosure_share"] < 0.5:
         tips.append(f"Show the salary: only {pay['n_disclosed']} of {n} ads do.")
-    flexible = mention_count(postings, WORK_MODE_WORDS["remote"][0])
-    if flexible / n < 0.2:
-        tips.append(f"If you offer remote or hybrid work, say so: only {flexible} of {n} ads mention it "
-                    f"in their preview text.")
+    on_site = work_mode == "on-site"
+    said = mention_count(postings, WORK_MODE_WORDS["on-site" if on_site else "remote"][0])
+    if said / n < 0.2:
+        ask = ("State clearly that the role is on-site" if on_site
+               else "If you offer remote or hybrid work, say so")
+        tips.append(f"{ask}: only {said} of {n} ads mention it in their preview text.")
     if agency["known_share"] >= MIN_KNOWN_EMPLOYERS and agency["share"] >= 0.3:
         tips.append(f"Name your company and say you hire directly: {agency['agency_ads']} of "
                     f"{agency['named_ads']} ads come from staffing agencies.")
@@ -701,6 +703,24 @@ def filter_warnings(request: dict, postings: list[dict]) -> list[str]:
 
 
 FILLER_WORDS = {"a", "the", "is", "in", "as", "to", "assume", "assumed", "assuming", "location", "means"}
+
+
+def data_notes(request: dict, postings: list[dict], widened: bool = False) -> list[str]:
+    """"About this data": only the ways the ads do not match what was asked for."""
+    notes, n = [], len(postings)
+    seniority, mode = (request.get("seniority") or "").lower(), request.get("work_mode")
+    if n and seniority in SENIORITY_TITLES:
+        said = sum(bool(re.search(SENIORITY_TITLES[seniority], p["title"].lower())) for p in postings)
+        if said / n < 0.5:
+            notes.append(f"Only {said} of {n} ads are {seniority}-level by their title, so some figures "
+                         f"include other levels.")
+    if n and mode in ("remote", "hybrid"):
+        pattern, label = WORK_MODE_WORDS[mode]
+        notes.append(f"{mode.capitalize()} work can't be filtered in the source data; "
+                     f"{mention_count(postings, pattern)} of {n} ads mention {label}.")
+    if widened:
+        notes.append("Some figures include ads from a wider area than the one requested.")
+    return notes
 
 
 def without_repeats(notes: list[str]) -> list[str]:
@@ -781,8 +801,8 @@ def export_brief(brief: dict) -> dict:
     if brief["agency_note"]:
         signals.append(brief["agency_note"].rstrip("."))
     # anything that changed what was searched belongs with the assumptions
-    limits = [line for line in notes["timeline"]
-              if line.startswith(("Only ", "The search cannot", "The search does not", "The extra details"))]
+    retries = [line for line in notes["timeline"] if line.startswith("Only ")]
+    about = {"about_this_data": brief["warnings"]} if brief["warnings"] else {}
     return {
         "role": brief["role"], "location": brief["location"], "generated_on": brief["generated_on"],
         "summary": brief["summary"],
@@ -808,7 +828,8 @@ def export_brief(brief: dict) -> dict:
                 "read_for_skills": notes["postings_analysed_for_skills"],
                 "with_stated_pay": notes["postings_with_pay"],
             },
-            "assumptions": limits + notes["assumptions"],
+            "assumptions": retries + notes["assumptions"],
+            **about,
         },
         "data_source": brief["data_source"],
     }
@@ -847,6 +868,8 @@ def to_markdown(brief: dict) -> str:
               f"{counts['read_for_skills']} read for skills, {counts['with_stated_pay']} with stated pay.",
               "", "**Assumptions**", ""]
     lines += [f"- {a}" for a in notes["assumptions"]] or ["- None"]
+    if about := notes.get("about_this_data"):
+        lines += ["", "**About this data**", ""] + [f"- {note}" for note in about]
     lines += ["", f"*Data: {out['data_source']}*"]
     return "\n".join(lines) + "\n"
 

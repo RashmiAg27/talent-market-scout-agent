@@ -1,151 +1,150 @@
 {
-  "role": "Software Engineer",
-  "location": "Austin",
+  "role": "software engineer",
+  "location": "Austin, Texas",
   "generated_on": "2026-12-14",
-  "summary": "We found 201 relevant postings from 109 different employers in Austin for a Software Engineer. The market is competitive with 44% of ads posted in the last 7 days and a median ad age of 9 days old.",
+  "summary": "You are facing a competitive talent market for software engineers in Austin, Texas, with 199 relevant postings found across 111 different employers. Hiring activity is active, with 44% of ads posted in the last 7 days and the median ad being 9 days old.",
   "insights": [
     {
       "dimension": "demand",
-      "finding": "201 relevant postings were found and analysed.",
+      "finding": "199 relevant postings were found and analysed.",
       "confidence": "High",
-      "postings_count": 201,
-      "confidence_reason": "201 ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads"
     },
     {
       "dimension": "demand",
-      "finding": "'Software Engineer' is the most used title: 82 of 201 ads.",
+      "finding": "'Software Engineer' is the most used title: 82 of 199 ads.",
       "confidence": "High",
-      "postings_count": 201,
-      "confidence_reason": "201 ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads"
     },
     {
       "dimension": "demand",
       "finding": "44% of ads were posted in the last 7 days; the median ad is 9 days old.",
       "confidence": "High",
-      "postings_count": 201,
-      "confidence_reason": "201 ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads"
     },
     {
       "dimension": "demand",
-      "finding": "109 different employers are hiring; the most active are Oracle Corporation (25), Elastic (12), Amazon (9).",
+      "finding": "111 different employers are hiring; the most active are Oracle Corporation (23), Elastic (12), Amazon (9).",
       "confidence": "Medium",
-      "postings_count": 46,
-      "confidence_reason": "46 ads; 25 from one employer"
+      "postings_count": 44,
+      "confidence_reason": "44 ads; 23 from one employer"
     },
     {
       "dimension": "demand",
-      "finding": "26 of 201 ads are from staffing agencies.",
+      "finding": "29 of 199 ads are from staffing agencies.",
       "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; employer type is the model's judgement"
+      "postings_count": 199,
+      "confidence_reason": "199 ads; employer type is the model's judgement"
     },
     {
       "dimension": "compensation",
-      "finding": "Median advertised pay is USD 169,025 a year; the middle 50% of ads fall between USD 133,488 and USD 171,338.",
-      "confidence": "Medium",
-      "postings_count": 40,
-      "confidence_reason": "40 ads; only 20% of ads state pay"
-    },
-    {
-      "dimension": "compensation",
-      "finding": "20% of relevant ads (40 of 201) state usable employer pay.",
+      "finding": "Median advertised pay is USD 169,025 a year; the middle 50% of ads fall between USD 130,462 and USD 173,512.",
       "confidence": "High",
-      "postings_count": 201,
-      "confidence_reason": "201 ads"
+      "postings_count": 42,
+      "confidence_reason": "42 ads"
+    },
+    {
+      "dimension": "compensation",
+      "finding": "21% of relevant ads (42 of 199) state usable employer pay.",
+      "confidence": "High",
+      "postings_count": 199,
+      "confidence_reason": "199 ads"
     },
     {
       "dimension": "skills",
-      "finding": "Java is requested in 5% of ads (11 of 201).",
+      "finding": "Artificial Intelligence is requested in 10% of ads (19 of 199).",
       "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads; mentioned in under 15% of ads"
     },
     {
       "dimension": "skills",
-      "finding": "C++ is requested in 3% of ads (7 of 201).",
-      "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+      "finding": "Java is requested in 7% of ads (13 of 199).",
+      "confidence": "Low",
+      "postings_count": 199,
+      "confidence_reason": "199 ads; mentioned in under 15% of ads; 6 from one employer"
     },
     {
       "dimension": "skills",
-      "finding": "Linux is requested in 3% of ads (6 of 201).",
+      "finding": "C++ is requested in 4% of ads (7 of 199).",
       "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads; mentioned in under 15% of ads"
     },
     {
       "dimension": "skills",
-      "finding": "React is requested in 3% of ads (6 of 201).",
+      "finding": ".NET is requested in 3% of ads (6 of 199).",
       "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads; mentioned in under 15% of ads"
     },
     {
       "dimension": "skills",
-      "finding": ".NET is requested in 2% of ads (5 of 201).",
+      "finding": "Linux is requested in 3% of ads (6 of 199).",
       "confidence": "Medium",
-      "postings_count": 201,
-      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+      "postings_count": 199,
+      "confidence_reason": "199 ads; mentioned in under 15% of ads"
     }
   ],
   "recommendations": {
     "suggested_job_title": "Software Engineer",
     "salary_band": {
-      "low": 133488,
-      "high": 171338,
+      "low": 130462,
+      "high": 173512,
       "currency": "USD",
       "period": "year",
-      "based_on_postings": 40,
-      "confidence": "Medium"
+      "based_on_postings": 42,
+      "confidence": "High"
     },
-    "salary_note": "Offer USD 133,488 to USD 171,338 a year, the middle 50% of 40 ads that state pay.",
+    "salary_note": "Offer USD 130,462 to USD 173,512 a year, the middle 50% of 42 ads that state pay.",
     "top_skills": [
       "Java",
+      "Artificial Intelligence",
       "C++",
-      "Linux",
-      "React",
-      ".NET"
+      ".NET",
+      "Linux"
     ]
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "About 340 matching ads are listed; 109 employers are advertising 201 relevant roles, and 40 of those ads show pay.",
+    "reason": "About 340 matching ads are listed; 111 employers are advertising 199 relevant roles, and 42 of those ads show pay.",
     "what_it_means": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
     "signals": [
-      "Relevant ads found: 201 (109 employers)",
-      "Median advertised pay: USD 169K (40 ads)",
-      "Ads that show pay: 20% (40 of 201 ads)",
+      "Relevant ads found: 199 (111 employers)",
+      "Median advertised pay: USD 169K (42 ads)",
+      "Ads that show pay: 21% (42 of 199 ads)",
       "Posted in last 7 days: 44% (median 9 days old)",
-      "26 of 201 ads are from staffing agencies"
+      "29 of 199 ads are from staffing agencies"
     ],
     "limitation": "The rating uses demand only; the number of available candidates is not measured."
   },
   "run_notes": {
     "questions_and_answers": [
       {
-        "question": "What kind of engineer are you looking for? (e.g., Software Engineer, Mechanical Engineer, Civil Engineer)",
+        "question": "What kind of engineer are you looking for? (e.g., Software Engineer, Civil Engineer, Mechanical Engineer)",
         "answer": "software engineer"
       },
       {
-        "question": "Which city in Texas would you like to search in? (e.g., Austin, Dallas, Houston)",
+        "question": "Which city in Texas would you like to search in? (e.g., Austin, Houston, Dallas)",
         "answer": "austin"
       }
     ],
     "postings_analysed": {
-      "fetched": 241,
-      "relevant": 201,
-      "read_for_skills": 201,
-      "with_stated_pay": 40
+      "fetched": 240,
+      "relevant": 199,
+      "read_for_skills": 199,
+      "with_stated_pay": 42
     },
     "assumptions": [
-      "Interpreted 'Engineer' as a generic role requiring specification",
-      "Interpreted 'Texas' as requiring a specific city for optimal search results",
-      "Defaulted country to United States",
-      "Selected Austin as the specific city in Texas",
-      "After your answers, searched for 'Software Engineer' in 'Austin'.",
-      "Discarded 1 extracted skill mentions not found in the ad text.",
-      "Excluded 161 salaries that Adzuna estimated rather than the employer stating them.",
+      "Assumed United States based on Texas location",
+      "Searched for general software engineering roles",
+      "Targeted Austin as the primary city",
+      "After your answers, searched for 'software engineer' in 'Austin, Texas'.",
+      "Discarded 4 extracted skill mentions not found in the ad text.",
+      "Excluded 157 salaries that Adzuna estimated rather than the employer stating them.",
       "Pay is the midpoint of each ad's range, per year (hourly x 2080, daily x 260, weekly x 52, monthly x 12)."
     ]
   },
