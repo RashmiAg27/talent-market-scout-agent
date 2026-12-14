@@ -39,9 +39,10 @@ from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
 from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, agency_insight, agency_stats,
-                      build_insights, count_skills, dedupe, demand_stats, grounded, hiring_outlook,
-                      money, normalise, pay_stats, recommended_title, save_run, title_stats,
-                      to_markdown)
+                      build_insights, build_timeline, count_skills, dedupe, demand_stats,
+                      filter_warnings, grounded, hiring_outlook, money, normalise, pay_stats,
+                      recommended_title, save_run, title_stats, to_markdown, user_stated,
+                      without_repeats)
 from schemas import (CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT,
                      PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck,
                      EmployerBatch, HiringOutlook, MarketBrief, Recommendation, RelevanceResult,
@@ -153,6 +154,7 @@ class AgentState(TypedDict, total=False):
     title_verdicts: dict            # normalised title -> relevant?, so retries do not re-ask
     relevant_ids: list[str]         # ids of postings that match the role
     retry_count: int                # broadening retries used
+    retries: Annotated[list[str], operator.add]   # what each retry changed
 
     # analysis and output
     batch_results: Annotated[list[dict], operator.add]  # one per parallel batch
@@ -188,9 +190,6 @@ def intake(state: AgentState, store: BaseStore):
         elif saved := store.get(namespace, "currency"):
             update["currency"] = saved.value["value"]
             assumptions.append(f"Used your saved currency preference: {update['currency']}.")
-    if update["work_mode"]:
-        assumptions.append(f"Adzuna cannot filter by work mode, so '{update['work_mode']}' was not "
-                           f"applied to the search.")
     update["assumptions"] = assumptions
     return update
 
@@ -225,7 +224,7 @@ def check_clarity(state: AgentState):
         "role": check.role.strip() or state.get("role") or "",
         "location": check.location.strip() or state.get("location") or "",
         "country_guess": country,
-        "assumptions": list(check.assumptions),
+        "assumptions": [a for a in check.assumptions if not user_stated(a, state)],
     }
 
 
@@ -263,7 +262,7 @@ def plan_search(state: AgentState):
     location = plan.location.strip() or state.get("location") or ""
     country = state.get("country") or plan.country_code.lower() or state.get("country_guess", "")
 
-    assumptions = list(plan.assumptions)
+    assumptions = [a for a in plan.assumptions if not user_stated(a, state)]
     if answers:
         assumptions.append(f"After your answers, searched for '{role}' in '{location}'.")
 
@@ -422,7 +421,7 @@ def broaden_search(state: AgentState):
             plan["where"] = wider
             plan["location_widened"] = True
     note = f"Only {found} relevant postings, so retry {retry} {change}."
-    return {"search_plan": plan, "retry_count": retry, "assumptions": [note]}
+    return {"search_plan": plan, "retry_count": retry, "retries": [note]}
 
 
 # ---- Assignment step 4: analyse the market, in batches -----------------------
@@ -535,6 +534,7 @@ def merge_analysis(state: AgentState):
         "reported_matches": reported,
         "estimated_open_ads": max(round(reported * share), len(postings)),
     }
+    warnings += filter_warnings(state, postings)
     return {"stats": stats, "warnings": warnings, "assumptions": assumptions}
 
 
@@ -634,8 +634,14 @@ def write_brief(state: AgentState):
             postings_relevant=stats["demand"]["relevant"],
             postings_analysed_for_skills=stats["skills"]["postings_analysed"],
             broadening_retries=state.get("retry_count", 0),
-            assumptions=list(dict.fromkeys(state.get("assumptions", []))),
-            warnings=list(dict.fromkeys(state.get("warnings", []) + warnings))),
+            assumptions=without_repeats(state.get("assumptions", [])),
+            warnings=list(dict.fromkeys(state.get("warnings", []) + warnings)),
+            timeline=build_timeline(
+                state, f"{len(state.get('postings', []))} ads fetched, "
+                       f"{stats['demand']['relevant']} relevant, "
+                       f"{stats['skills']['postings_analysed']} read for skills, "
+                       f"{pay['n_disclosed']} with stated pay.",
+                filter_warnings(state, relevant_postings(state)))),
         top_skills=stats["skills"]["top"][:10], salaries=pay["ads"],
         currency=currency, median_pay=pay["median"],
     )

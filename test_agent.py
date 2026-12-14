@@ -465,6 +465,55 @@ def test_wide_pay_spread_is_downgraded(setup):
     assert pay["postings_count"] == 40
 
 
+def test_run_notes_are_a_timeline_without_duplicates(setup):
+    def check(user):
+        return b.ClarityCheck(is_clear=True, role="Data Analyst", location="Bangalore", country_code="in",
+                              assumptions=["Junior seniority", "Remote work mode",
+                                           "Bangalore means Bengaluru, India"])
+
+    def plan(user):
+        return b.SearchPlan(title_variants=["data analyst"], where="Bangalore",
+                            assumptions=["Targeting junior level", "Targeting remote work mode",
+                                         "Bangalore means Bengaluru in India"])
+
+    graph = setup(Client([posting(i) for i in range(5)]),
+                  handlers={b.ClarityCheck: check, b.SearchPlan: plan})
+    notes = run(graph, REQUEST | {"seniority": "junior", "work_mode": "remote"})["brief"]["run_notes"]
+    assert not any("junior seniority" in a.lower() or "targeting" in a.lower() for a in notes["assumptions"])
+    assert len([a for a in notes["assumptions"] if "Bengaluru" in a]) == 1
+    lines = notes["timeline"]
+    assert len(lines) == len(set(lines)) and lines[0].startswith("Request: junior Data Analyst")
+    order = [next(i for i, line in enumerate(lines) if line.startswith(start))
+             for start in ("Request", "Search plan", "Only 5 relevant", "The search cannot", "5 ads fetched")]
+    assert order == sorted(order)
+
+
+def test_requesting_remote_produces_a_warning(setup):
+    rows = [posting(i, description="Remote friendly. SQL" if i < 4 else "SQL") for i in range(40)]
+    brief = run(setup(Client(rows)), REQUEST | {"work_mode": "remote"})["brief"]
+    assert any("4 of 40 ads mention remote or hybrid" in w for w in brief["run_notes"]["warnings"])
+
+
+def test_clarity_routing(setup):
+    """Routing only: the stand-in model decides. The live test below checks the prompt."""
+    def check(user):
+        place = json.loads(user)["request"]["location"]
+        vague = place == "Texas"
+        return b.ClarityCheck(is_clear=not vague, role="Engineer", location=place,
+                              country_code="us", questions=["Which city?"] if vague else [])
+
+    graph = setup(Client([posting(i) for i in range(40)]), handlers={b.ClarityCheck: check})
+    assert "__interrupt__" not in run(graph, {"role": "Data Analyst", "location": "Bangalore"}, "c1")
+    assert "__interrupt__" in run(graph, {"role": "Engineer", "location": "Texas"}, "c2")
+
+
+@pytest.mark.skipif(not os.getenv("LIVE_LLM"), reason="set LIVE_LLM=1 to call the real model")
+def test_live_clarity_prompt():
+    for role, place, clear in (("Data Analyst", "Bangalore", True), ("Engineer", "Texas", False)):
+        state = {"role": role, "location": place}
+        assert bool(b.check_clarity(state)["pending_questions"]) is not clear, (role, place)
+
+
 def test_titles_come_from_the_ads(setup):
     assert analysis.clean_title("Sr. Data Analyst II - Pune (Job ID 42)") == "Data Analyst"
     rows = [posting(i, title="Junior Data Analyst" if i < 30 else "BI Analyst") for i in range(40)]

@@ -9,13 +9,25 @@ from pydantic import BaseModel, Field
 # ---- role 1: is the request clear? ------------------------------------------
 CLARITY_PROMPT = """You check hiring requests before a job-market search.
 
-Ask a question ONLY when the ambiguity would materially change which job ads are found:
-- The role is a generic family that spans different professions ("Engineer", "Manager", "Analyst", "Consultant").
-- The location is a whole state or large region where the user may mean one city ("Texas", "California"),
-  or a name that exists in more than one country.
+Ask a question ONLY when the answer would change which job ads are found:
+- The role is a generic word that spans different professions: "Engineer", "Manager",
+  "Analyst" or "Consultant" with no domain.
+- The location is a state or large region where the user may mean one city: "Texas",
+  "California", "Maharashtra".
 - The role or location is missing or meaningless.
-Do NOT ask about optional details such as seniority, remote/on-site or currency.
-A specific role in a specific city (e.g. "Data Analyst, Bangalore") is clear.
+
+These locations are CLEAR, so never ask about them: well-known cities such as Bangalore
+(Bengaluru), Mumbai, Delhi, Pune, Hyderabad, London, Austin, New York, Berlin, Sydney and
+Singapore. Assume the famous one, even if a smaller town elsewhere shares the name.
+These roles are CLEAR: "Data Analyst", "Software Engineer", "Product Manager", "Nurse".
+
+Examples:
+- "Data Analyst" in "Bangalore": clear, no questions.
+- "Junior software engineer" in "London": clear, no questions.
+- "Engineer" in "Texas": ask what kind of engineer and which city.
+- "Analyst" in "Mumbai": ask what kind of analyst only.
+
+Do NOT ask about seniority, remote or on-site work, or currency.
 A country or state is also clear once the user has said they want the whole of it.
 
 Ask at most 3 short questions, and offer examples in each.
@@ -206,6 +218,7 @@ class RunNotes(BaseModel):
     broadening_retries: int
     assumptions: list[str]
     warnings: list[str]
+    timeline: list[str] = Field(default_factory=list, description="What happened, in order")
 
 
 class MarketBrief(BaseModel):

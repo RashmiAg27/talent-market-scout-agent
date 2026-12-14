@@ -510,6 +510,75 @@ def hiring_outlook(stats: dict, days_searched: int, seniority: str = "") -> tupl
     return "Favourable", f"Demand is modest: {sample}"
 
 
+# ---- warnings and run notes ------------------------------------------------
+WORK_MODE_WORDS = {
+    "remote": (r"\bremote\b|work from home|\bwfh\b|\bhybrid\b", "remote or hybrid"),
+    "hybrid": (r"\bhybrid\b", "hybrid"),
+    "on-site": (r"\bon-?site\b|work from office|\bin.office\b", "on-site work"),
+}
+SENIORITY_TITLES = {"junior": r"\b(junior|jr|entry|graduate|trainee|associate)\b",
+                    "mid": r"\bmid\b", "senior": r"\b(senior|sr)\b", "lead": r"\blead\b"}
+
+
+def mention_count(postings: list[dict], pattern: str) -> int:
+    return sum(bool(re.search(pattern, f"{p['title']} {p['description']}".lower())) for p in postings)
+
+
+def filter_warnings(request: dict, postings: list[dict]) -> list[str]:
+    """Say what the user asked for that the job search could not filter on."""
+    warnings, n = [], len(postings)
+    mode, seniority = request.get("work_mode"), (request.get("seniority") or "").lower()
+    if mode in WORK_MODE_WORDS:
+        pattern, label = WORK_MODE_WORDS[mode]
+        found = f" {mention_count(postings, pattern)} of {n} ads mention {label} in their preview text." if n else ""
+        warnings.append(f"The search cannot filter by work mode ({mode}).{found}")
+    if seniority in SENIORITY_TITLES:
+        said = sum(bool(re.search(SENIORITY_TITLES[seniority], p["title"].lower())) for p in postings)
+        found = f" {said} of {n} ad titles say {seniority}." if n else ""
+        warnings.append(f"The search does not filter by seniority.{found}")
+    if request.get("details"):
+        warnings.append("The extra details you typed were not used to filter the search.")
+    return warnings
+
+
+def without_repeats(notes: list[str]) -> list[str]:
+    """Drop notes that repeat an earlier one, even in slightly different words."""
+    kept, seen = [], []
+    for note in notes:
+        words = set(normalise(note).split())
+        if any(len(words & other) / len(words | other) >= 0.6 for other in seen if words | other):
+            continue
+        kept.append(note)
+        seen.append(words)
+    return kept
+
+
+def user_stated(note: str, request: dict) -> bool:
+    """True if a model "assumption" only repeats something the user typed."""
+    topics = {"seniority": r"seniority|junior|senior|mid.level|entry.level|\blead\b",
+              "work_mode": r"remote|hybrid|on-?site|work.?mode"}
+    return any(request.get(field) and re.search(pattern, note.lower())
+               for field, pattern in topics.items())
+
+
+def build_timeline(state: dict, counts: str, not_applied: list[str]) -> list[str]:
+    """Request, questions, search plan, retries, filters not applied, counts, assumptions."""
+    assumptions = without_repeats(state.get("assumptions", []))
+    request_notes = [a for a in assumptions if a.startswith("Used your saved")]
+    plan_notes = [a for a in assumptions if a.startswith(("After your answers", "The user edited"))]
+    others = [a for a in assumptions if a not in request_notes + plan_notes]
+
+    asked = " ".join(x for x in (state.get("seniority"), state.get("role"), "in", state.get("location"),
+                                 f"({state['work_mode']})" if state.get("work_mode") else "") if x)
+    lines = [f"Request: {asked}."] + request_notes
+    lines += [f"Asked: {qa['question']} Answer: {qa['answer']}."
+              for qa in state.get("clarifying_qa", [])]
+    if plan := state.get("search_plan"):
+        lines.append(f"Search plan: {', '.join(plan['title_variants'])} in "
+                     f"{plan['where'] or 'the whole country'}, ads up to {plan['max_days_old']} days old.")
+    return lines + plan_notes + state.get("retries", []) + not_applied + [counts] + others
+
+
 # ---- writing the brief out ------------------------------------------------
 def link(label: str, url: str) -> str:
     """A Markdown link that is safe inside a table cell."""
