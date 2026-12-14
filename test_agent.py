@@ -1,0 +1,470 @@
+"""Offline tests: the LLM and the jobs API are replaced by stand-ins.
+
+Run with:  python -m pytest test_agent.py
+"""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import requests
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from streamlit.testing.v1 import AppTest
+
+import analysis
+import backend as b
+import schemas
+import tools
+
+PROJECT = os.path.dirname(os.path.abspath(b.__file__))
+REQUEST = {"role": "Data Analyst", "location": "Bangalore"}
+
+
+def posting(i, **overrides):
+    created = datetime.now(timezone.utc) - timedelta(days=i % 25)
+    base = {"id": str(i), "title": "Data Analyst", "company": f"Company {i % 12}",
+            "location": f"Area {i}", "description": "We need SQL, Excel and Python skills.",
+            "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"), "url": f"https://example.test/{i}",
+            "salary_min": 600000 + i * 1000, "salary_max": 800000 + i * 1000,
+            "salary_is_predicted": False}
+    return base | overrides
+
+
+class Client:
+    def __init__(self, postings):
+        self.postings, self.calls = postings, []
+
+    def __call__(self, country, title, where, max_days_old, pages):
+        self.calls.append({"country": country, "title": title, "where": where,
+                           "max_days_old": max_days_old, "pages": pages})
+        return {"postings": self.postings[: pages * 50], "count": len(self.postings), "error": None}
+
+
+def tool_call(title, i=0, pages=1):
+    return {"name": "search_jobs", "id": f"c-{title}-{i}", "args": {"title": title, "pages": pages}}
+
+
+class OneSearch:
+    def invoke(self, messages):
+        if len(messages) > 2:
+            return AIMessage("DONE")
+        return AIMessage("", tool_calls=[tool_call("data analyst")])
+
+
+def fake_llm(clear=True, handlers=None):
+    handlers = handlers or {}
+
+    def ask(schema, system, user):
+        if schema in handlers:
+            return handlers[schema](user)
+        if schema is b.ClarityCheck:
+            ok = clear or '"answer"' in user
+            return b.ClarityCheck(is_clear=ok, role="Data Analyst", location="Bangalore",
+                                  country_code="in", questions=[] if ok else ["Which city?"])
+        if schema is b.SearchPlan:
+            return b.SearchPlan(title_variants=["data analyst"], where="Bangalore", role="Data Analyst",
+                                location="Bangalore", country_code="in")
+        if schema is b.RelevanceResult:
+            return b.RelevanceResult(relevant_numbers=[int(n) for n in json.loads(user)["titles"]])
+        if schema is b.BatchExtraction:
+            return b.BatchExtraction(postings=[
+                schemas.PostingSkills(number=int(n), skills=["SQL", "sql", "Python", "Kafka"])
+                for n in json.loads(user)])
+        return b.BriefNarrative(summary="Demand is visible.", outlook_reason="Several employers are hiring.",
+                                suggested_title="Data Analyst", title_rationale="Most common title.",
+                                lead_skills=["SQL", "Invented Skill"])
+
+    return ask
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    def apply(client, clear=True, handlers=None, agent=OneSearch):
+        monkeypatch.setattr(b, "ask_model", fake_llm(clear, handlers))
+        monkeypatch.setattr(b, "agent_llm", agent)
+        monkeypatch.setattr(tools, "adzuna_search", client)
+        return b.graph.compile(checkpointer=InMemorySaver())
+    return apply
+
+
+def run(graph, request=REQUEST, thread="t"):
+    return graph.invoke(request, b.run_config(thread))
+
+
+def resume(graph, value, thread="t"):
+    return graph.invoke(Command(resume=value), b.run_config(thread))
+
+
+def test_model_only_sees_title_and_pages():
+    schema = convert_to_openai_tool(b.search_jobs)["function"]["parameters"]
+    assert set(schema["properties"]) == {"title", "pages"} and schema["required"] == ["title"]
+
+
+def test_clear_request_and_tool_loop(setup):
+    client = Client([posting(i) for i in range(40)])
+    result = run(setup(client))
+    assert result["brief"] and "__interrupt__" not in result
+    assert len(result["search_log"]) == 1
+    assert client.calls[0]["where"] == "Bangalore" and client.calls[0]["pages"] == 5  # 250 target
+
+
+def test_pause_and_resume(setup):
+    client = Client([posting(i) for i in range(40)])
+    graph = setup(client, clear=False)
+    result = run(graph, {"role": "Engineer", "location": "Texas"})
+    assert result["__interrupt__"][0].value["questions"] == ["Which city?"] and client.calls == []
+    result = resume(graph, ["Austin"])
+    assert result["clarifying_qa"] == [{"question": "Which city?", "answer": "Austin"}]
+    assert result["brief"]
+
+
+def test_broadens_twice_then_continues(setup):
+    result = run(setup(Client([posting(i) for i in range(5)])))
+    brief = result["brief"]
+    assert brief["run_notes"]["broadening_retries"] == 2
+    assert len(brief["run_notes"]["searches"]) == 3 and brief["run_notes"]["postings_fetched"] == 5
+    assert any("Only 5 relevant postings" in w for w in brief["run_notes"]["warnings"])
+    assert all(i["confidence"] == "Low" for i in brief["insights"])
+    assert brief["recommendations"]["salary_band"]
+
+
+def test_batches(setup):
+    result = run(setup(Client([posting(i) for i in range(230)])))
+    assert len(result["batch_results"]) == 6
+    assert result["brief"]["run_notes"]["postings_analysed_for_skills"] == 230
+    assert {r["skill"]: r["count"] for r in result["stats"]["skills"]["top"]} == {"SQL": 230, "Python": 230}
+    assert result["brief"]["recommendations"]["lead_skills"] == ["SQL"]
+
+
+def test_parallel_and_budgeted_tool_calls(setup):
+    class Greedy:
+        def invoke(self, messages):
+            return AIMessage("", tool_calls=[tool_call(f"t{i}", i) for i in range(11)])
+
+    client = Client([posting(i) for i in range(10)])
+    result = run(setup(client, agent=Greedy))
+    assert len(client.calls) == b.MAX_TOOL_CALLS * 3  # budget per fetch, three fetches
+    assert result["brief"]
+
+
+def test_one_call_per_turn_covers_every_title(setup):
+    class OneAtATime:
+        titles = ["a", "b", "c", "d", "e"]
+
+        def invoke(self, messages):
+            if not self.titles:
+                return AIMessage("DONE")
+            return AIMessage("", tool_calls=[tool_call(self.titles.pop(0))])
+
+    model = OneAtATime()
+    client = Client([posting(i) for i in range(40)])
+    run(setup(client, agent=lambda: model))
+    assert [c["title"] for c in client.calls] == ["a", "b", "c", "d", "e"]
+
+
+def test_model_that_cannot_call_tools(setup):
+    def broken():
+        raise RuntimeError("no key")
+
+    client = Client([posting(i) for i in range(40)])
+    result = run(setup(client, agent=broken))
+    assert [c["title"] for c in client.calls] == ["data analyst"]
+    assert any("directly, without the model" in w for w in result["brief"]["run_notes"]["warnings"])
+
+
+def test_bad_arguments_from_model(setup):
+    class Bad:
+        def invoke(self, messages):
+            if len(messages) > 2:
+                return AIMessage("DONE")
+            return AIMessage("", tool_calls=[{"name": "search_jobs", "id": "x", "args": {}}])
+
+    client = Client([posting(i) for i in range(40)])
+    assert run(setup(client, agent=Bad))["brief"]["run_notes"]["postings_relevant"] == 40
+
+
+def test_dead_model_everywhere(setup, monkeypatch):
+    graph = setup(Client([posting(i) for i in range(40)]))
+
+    def dead(*args):
+        raise ValueError("malformed output")
+
+    monkeypatch.setattr(b, "ask_model", dead)
+    brief = run(graph, REQUEST | {"country": "in"})["brief"]
+    assert brief["run_notes"]["postings_relevant"] == 40 and brief["recommendations"]["salary_band"]
+    assert any("template summary" in w for w in brief["run_notes"]["warnings"])
+
+
+def test_invented_numbers_rejected(setup):
+    def bad(user):
+        return b.BriefNarrative(summary="There are 98765 openings.", outlook_reason="Busy.",
+                                suggested_title="DA", title_rationale="Common.", lead_skills=[])
+
+    graph = setup(Client([posting(i) for i in range(40)]), handlers={b.BriefNarrative: bad})
+    assert "98765" not in run(graph)["brief"]["summary"]
+
+
+def test_vague_answer_is_asked_once(setup):
+    def unsure(user):
+        return b.ClarityCheck(is_clear=False, role="Software Engineer", location="Texas",
+                              country_code="us", questions=["What kind?"])
+
+    graph = setup(Client([posting(i) for i in range(40)]), handlers={b.ClarityCheck: unsure})
+    run(graph, {"role": "Engineer", "location": "Texas"})
+    result = resume(graph, [""])
+    notes = result["brief"]["run_notes"]
+    assert notes["questions_and_answers"] == [{"question": "What kind?", "answer": "(no answer)"}]
+    assert any("After your answers" in a for a in notes["assumptions"])
+
+
+def test_unsupported_country(setup):
+    def dubai(user):
+        return b.ClarityCheck(is_clear=True, role="Nurse", location="Dubai", country_code="ae")
+
+    client = Client([posting(1)])
+    def plan_dubai(user):
+        return b.SearchPlan(title_variants=["nurse"], where="Dubai", role="Nurse",
+                            location="Dubai", country_code="ae")
+
+    graph = setup(client, handlers={b.ClarityCheck: dubai, b.SearchPlan: plan_dubai})
+    assert "not available" in run(graph)["__interrupt__"][0].value["questions"][0]
+    result = resume(graph, ["Dubai"])
+    assert client.calls == [] and "No relevant job postings" in result["brief"]["summary"]
+    assert result["brief"]["run_notes"]["broadening_retries"] == 0
+
+
+def test_plan_edit_and_approve(setup):
+    client = Client([posting(i) for i in range(40)])
+    graph = setup(client)
+    result = run(graph, REQUEST | {"approve_plan": True})
+    assert result["__interrupt__"][0].value["type"] == "plan" and client.calls == []
+    resume(graph, "where=Pune; days=60")
+    assert client.calls[0]["where"] == "Pune" and client.calls[0]["max_days_old"] == 60
+
+
+def test_currency_memory(setup, monkeypatch, tmp_path):
+    import sqlite3
+    from langgraph.store.sqlite import SqliteStore
+    connection = sqlite3.connect(tmp_path / "m.db", check_same_thread=False, isolation_level=None)
+    store = SqliteStore(connection)
+    store.setup()
+    setup(Client([posting(i) for i in range(40)]))
+    monkeypatch.setattr(b, "get_rate", lambda a, c: (0.012, "2026-12-11"))
+    graph = b.graph.compile(checkpointer=InMemorySaver(), store=store)
+    run(graph, REQUEST | {"currency": "usd", "user_id": "asha"}, "m1")
+    second = run(graph, REQUEST | {"user_id": "asha"}, "m2")["brief"]
+    assert second["recommendations"]["salary_band"]["currency"] == "USD"
+    assert any("saved currency" in a for a in second["run_notes"]["assumptions"])
+    other = run(graph, REQUEST | {"user_id": "ravi"}, "m3")["brief"]
+    assert other["recommendations"]["salary_band"]["currency"] == "INR"
+
+
+def test_no_salaries_and_save(setup, tmp_path):
+    rows = [posting(i, salary_min=None, salary_max=None) for i in range(40)]
+    result = run(setup(Client(rows)))
+    assert result["brief"]["recommendations"]["salary_band"] is None
+    folder = b.save_run(tmp_path / "run", result)
+    assert {f.name for f in folder.iterdir()} == {"brief.json", "brief.md", "questions.json", "postings.csv"}
+
+
+# ---- Adzuna -----------------------------------------------------------------
+class Response:
+    def __init__(self, status, data=None, headers=None):
+        self.status_code, self.data, self.headers = status, data, headers or {}
+
+    def json(self):
+        return self.data
+
+
+@pytest.fixture
+def http(monkeypatch):
+    waits = []
+
+    def apply(*script):
+        steps = list(script)
+
+        def get(url, params=None, timeout=None):
+            step = steps.pop(0)
+            if isinstance(step, Exception):
+                raise step
+            return step
+
+        monkeypatch.setenv("ADZUNA_APP_ID", "id")
+        monkeypatch.setenv("ADZUNA_APP_KEY", "secret-key")
+        monkeypatch.setattr(tools.requests, "get", get)
+        monkeypatch.setattr(tools.time, "sleep", waits.append)
+        monkeypatch.setattr(tools, "MIN_INTERVAL", 0)
+        return waits
+
+    return apply
+
+
+def page(n):
+    return Response(200, {"count": 500, "results": [{"id": i, "title": "Data Analyst"} for i in range(n)]})
+
+
+def test_retry(http):
+    waits = http(Response(429, headers={"Retry-After": "7"}), requests.Timeout(), page(3))
+    assert len(tools.adzuna_search("in", "x", "", 30, 1)["postings"]) == 3 and waits == [7, 4]
+
+
+def test_partial_pages(http):
+    http(page(50), *[Response(500)] * 4)
+    result = tools.adzuna_search("in", "x", "", 30, 3)
+    assert len(result["postings"]) == 50 and "page 2" in result["error"]
+
+
+def test_no_key_leak(http):
+    http(*[requests.ConnectionError("url?app_key=secret-key")] * 4)
+    with pytest.raises(tools.AdzunaError) as raised:
+        tools.adzuna_search("in", "x", "", 30, 1)
+    assert "secret-key" not in str(raised.value)
+
+
+def test_bad_credentials(http, monkeypatch):
+    real = tools.adzuna_search
+    http(*[Response(401)] * 8)
+    monkeypatch.setattr(b, "ask_model", fake_llm())
+    monkeypatch.setattr(b, "agent_llm", OneSearch)
+    assert tools.adzuna_search is real
+    notes = run(b.graph.compile(checkpointer=InMemorySaver()))["brief"]["run_notes"]
+    assert notes["broadening_retries"] == 0 and notes["postings_relevant"] == 0
+    assert any("rejected the API credentials" in w for w in notes["warnings"])
+
+
+# ---- model wrapper -----------------------------------------------------------
+class Model:
+    def __init__(self, outcome):
+        self.outcome, self.calls = outcome, 0
+
+    def with_structured_output(self, schema, method):
+        def answer(_):
+            self.calls += 1
+            if isinstance(self.outcome, Exception):
+                raise self.outcome
+            return self.outcome
+        return RunnableLambda(answer)
+
+
+def test_fallback_model(monkeypatch):
+    main, backup = Model(RuntimeError("429")), Model("answer")
+    monkeypatch.setattr(b, "model", main)
+    monkeypatch.setattr(b, "fallback_model", backup)
+    assert b.ask_model(b.ClarityCheck, "s", "u") == "answer" and (main.calls, backup.calls) == (1, 1)
+
+
+def test_single_model_raises_after_one_retry(monkeypatch):
+    main = Model(ValueError("bad"))
+    monkeypatch.setattr(b, "model", main)
+    monkeypatch.setattr(b, "fallback_model", None)
+    with pytest.raises(ValueError):
+        b.ask_model(b.ClarityCheck, "s", "u")
+    assert main.calls == 2
+
+
+def test_real_model_classes_accept_tool_and_schemas(monkeypatch):
+    """Construction only, with dummy keys: no request is sent."""
+    google = b.ChatGoogleGenerativeAI(model="gemini-3.8-flash", google_api_key="dummy")
+    groq = b.ChatGroq(model="openai/gpt-oss-120b", api_key="dummy")
+    monkeypatch.setattr(b, "model", google)
+    monkeypatch.setattr(b, "fallback_model", groq)
+    assert b.agent_llm()
+    for llm in (google, groq):
+        for schema in (b.ClarityCheck, b.SearchPlan, b.RelevanceResult, b.BatchExtraction, b.BriefNarrative):
+            assert llm.with_structured_output(schema, method="json_schema")
+
+
+# ---- helpers -----------------------------------------------------------------
+def test_salaries_skills_confidence_links():
+    pay = lambda lo, hi=None, cur="USD", **kw: analysis.yearly_salary(posting(1, salary_min=lo, salary_max=hi, **kw), cur)
+    assert pay(90_000, 110_000) == (100_000, "ok") and pay(25, 25) == (52_000, "ok")
+    assert pay(5_000, 5_000) == (60_000, "ok")
+    assert pay(400, 400, description="Rate: 400 per day") == (104_000, "ok")
+    assert pay(90_000, salary_is_predicted=True) == (None, "predicted") and pay(600) == (None, "unusable")
+    rows = [posting(i, salary_min=v * 1000, salary_max=v * 1000) for i, v in enumerate([40, 50, 60, 70, 80])]
+    stats = analysis.pay_stats(rows, "USD")
+    assert (stats["p25"], stats["median"], stats["p75"]) == (50_000, 60_000, 70_000)
+    merged = analysis.count_skills({"a": ["Postgres", "PostgreSQL"], "b": ["postgresql", "C++"], "c": ["C#", "C"]})
+    assert merged[0]["count"] == 2 and {r["skill"] for r in merged[1:]} == {"C++", "C#", "C"}
+    assert analysis.grounded("Analytics", "analytical mindset") and not analysis.grounded("Java", "We use JavaScript")
+    assert analysis.canonical("dotnet") == ".NET" and analysis.canonical(".NET") == ".NET"
+    assert [analysis.confidence(n)[0] for n in (30, 29, 9)] == ["High", "Medium", "Low"]
+    base = "https://www.adzuna.in/details/1"
+    assert tools.public_url(f"{base}?utm_source=abc&v=2") == f"{base}?v=2"
+
+
+# ---- web app -----------------------------------------------------------------
+def test_web_app_pause_to_brief(setup, monkeypatch):
+    setup(Client([posting(i) for i in range(40)]), clear=False)
+    monkeypatch.setattr(b, "setup_problem", lambda: None)
+    app = AppTest.from_file(os.path.join(PROJECT, "streamlit_frontend.py"), default_timeout=30).run()
+    app.text_input[0].input("Engineer")
+    app.text_input[1].input("Texas")
+    app.button[0].click().run()
+    next(t for t in app.text_input if t.label == "Which city?").input("Austin")
+    next(x for x in app.button if x.label == "Continue").click().run()
+    assert app.metric[0].value == "Favourable" and not app.exception
+
+
+def test_web_app_plan_pause(setup, monkeypatch):
+    client = Client([posting(i) for i in range(40)])
+    setup(client)
+    monkeypatch.setattr(b, "setup_problem", lambda: None)
+    app = AppTest.from_file(os.path.join(PROJECT, "streamlit_frontend.py"), default_timeout=30).run()
+    app.text_input[0].input("Data Analyst")
+    app.text_input[1].input("Bangalore")
+    app.checkbox[0].check()
+    app.button[0].click().run()
+    next(x for x in app.button if x.label == "Approve and fetch").click().run()
+    assert app.metric[0].value == "Favourable" and client.calls and not app.exception
+
+
+def test_repeat_search_is_skipped(setup):
+    class Repeats:
+        def invoke(self, messages):
+            if len(messages) > 2:
+                return AIMessage("DONE")
+            return AIMessage("", tool_calls=[tool_call("data analyst", 1), tool_call("Data Analyst", 2)])
+
+    client = Client([posting(i) for i in range(40)])
+    run(setup(client, agent=Repeats))
+    assert len(client.calls) == 1
+
+
+# ---- confidence ---------------------------------------------------------------
+def ads(n, one_employer=0):
+    """n ads keyed by id; the first `one_employer` of them come from the same company."""
+    return {str(i): posting(i, company="Big Co" if i < one_employer else f"Company {i}") for i in range(n)}
+
+
+def level(n, one_employer=0):
+    rows = ads(n, one_employer)
+    return analysis.confidence(n, analysis.concentration(list(rows), rows))[0]
+
+
+def test_confidence_comes_from_the_sample_behind_the_claim():
+    assert level(8) == "Low" and level(29) == "Medium" and level(42) == "High"
+    assert level(42, one_employer=17) == "Medium"   # 40% from one employer
+    assert level(42, one_employer=12) == "High"     # 29% is allowed
+
+
+def test_wide_pay_spread_is_downgraded(setup):
+    rows = [posting(i, salary_min=v, salary_max=v) for i, v in
+            enumerate([300_000] * 20 + [900_000] * 20)]
+    brief = run(setup(Client(rows)))["brief"]
+    pay = next(i for i in brief["insights"] if i["finding"].startswith("Median advertised"))
+    assert pay["confidence"] == "Medium" and "varies widely" in pay["confidence_reason"]
+    assert pay["postings_count"] == 40
+
+
+def test_each_insight_shows_its_own_sample(setup):
+    rows = [posting(i, salary_min=None, salary_max=None) if i >= 8 else posting(i) for i in range(40)]
+    insights = run(setup(Client(rows)))["brief"]["insights"]
+    pay = next(i for i in insights if i["finding"].startswith("Median advertised"))
+    assert pay["postings_count"] == 8 and pay["confidence"] == "Low"
+    employers = next(i for i in insights if "different employers" in i["finding"])
+    assert employers["postings_count"] == 12        # the ads of the three named employers

@@ -9,12 +9,14 @@ from pathlib import Path
 
 from schemas import Insight, Source
 
-# Confidence: at n=30 a proportion is within about +/-18 points (95%), and medians and
-# quartiles stop jumping around; below n=10 a couple of ads can change the answer.
+# Confidence is judged from the ads behind each claim, not from the whole search.
+# At n=30 a proportion is within about +/-18 points (95%), and medians and quartiles stop
+# jumping around; below n=10 a couple of ads can change the answer.
 HIGH_N = 30
 MEDIUM_N = 10
+MAX_EMPLOYER_SHARE = 0.30  # one level down if one employer supplies more of the sample than this
+MAX_PAY_RATIO = 1.8        # one level down if p75 / p25 of pay is wider than this
 MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
-MAX_PAY_SPREAD = 0.60      # ... or if (p75 - p25) / median is wider than this
 MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
 MIN_PAY_FOR_BAND = 5       # no salary band from fewer salaries than this
 
@@ -219,6 +221,8 @@ def demand_stats(postings: list[dict], now: datetime) -> dict:
             ids[key].append(p["id"])
     return {
         "relevant": len(postings),
+        "ids": [p["id"] for p in postings],
+        "dated_ids": [p["id"] for p in postings if age_in_days(p["created"], now) is not None],
         "dated": len(ages),
         "median_age_days": statistics.median(ages) if ages else None,
         "share_last_7_days": sum(a <= 7 for a in ages) / len(ages) if ages else 0.0,
@@ -262,11 +266,21 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
 
 # ---- confidence, insights and outlook: fixed rules, not model judgement --
 def confidence(n: int, weaknesses: list[str] | None = None) -> tuple[str, str]:
-    """Start from the number of postings, then drop one level per weakness."""
+    """Start from the number of ads behind the claim, then drop one level per weakness."""
     base = 2 if n >= HIGH_N else 1 if n >= MEDIUM_N else 0
     weaknesses = weaknesses or []
     level = ["Low", "Medium", "High"][max(base - len(weaknesses), 0)]
-    return level, "; ".join([f"{n} postings"] + weaknesses)
+    return level, "; ".join([f"{n} ad{'' if n == 1 else 's'}"] + weaknesses)
+
+
+def concentration(ids: list[str], postings: dict[str, dict]) -> list[str]:
+    """A weakness if one employer supplies too much of the sample."""
+    names = Counter(employer_key(postings[i]["company"]) for i in ids
+                    if postings.get(i, {}).get("company"))
+    if not names:
+        return []
+    most = names.most_common(1)[0][1]
+    return [f"{most} from one employer"] if len(ids) > 1 and most / len(ids) > MAX_EMPLOYER_SHARE else []
 
 
 def money(value: float, currency: str) -> str:
@@ -289,34 +303,41 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
     common = ["search area was widened beyond the request"] if widened else []
     insights = []
 
-    def add(dimension, finding, n, weaknesses=(), ids=()):
-        level, reason = confidence(n, common + list(weaknesses))
+    def add(dimension, finding, sample, weaknesses=(), examples=None):
+        """`sample` is the ids of the ads behind this claim: it sets the confidence."""
+        sample = list(sample)
+        level, reason = confidence(len(sample), common + list(weaknesses)
+                                   + concentration(sample, postings))
+        examples = sample if examples is None else examples
         insights.append(Insight(dimension=dimension, finding=finding, confidence=level,
-                                confidence_reason=reason, postings_count=n,
-                                evidence=[source(postings[i]) for i in list(ids)[:3]
+                                confidence_reason=reason, postings_count=len(sample),
+                                evidence=[source(postings[i]) for i in list(examples)[:3]
                                           if postings.get(i, {}).get("url")]))
 
     # demand
     n = demand["relevant"]
     if not n:
-        add("demand", "No relevant postings were found for this search.", 0)
+        add("demand", "No relevant postings were found for this search.", [])
         return insights
+    everyone = demand["ids"]
 
     finding = f"{n} relevant postings were found and analysed."
     if stats["reported_matches"]:
         finding += (f" Adzuna reports {stats['reported_matches']:,} ads for the title "
                     f"'{stats['primary_title']}' in this search area.")
-    add("demand", finding, n)
+    add("demand", finding, everyone, examples=[])
 
     if demand["median_age_days"] is not None:
         add("demand", f"{percent(demand['share_last_7_days'])} of ads were posted in the last 7 days; "
-                      f"the median ad is {demand['median_age_days']:g} days old.", demand["dated"])
+                      f"the median ad is {demand['median_age_days']:g} days old.",
+            demand["dated_ids"], examples=[])
 
     top = demand["top_employers"][:3]
     if top:
         listed = ", ".join(f"{e['name']} ({e['count']})" for e in top)
         add("demand", f"{demand['distinct_employers']} different employers are hiring; "
-                      f"the most active are {listed}.", n, ids=[e["posting_ids"][0] for e in top])
+                      f"the most active are {listed}.", [i for e in top for i in e["posting_ids"]],
+            examples=[e["posting_ids"][0] for e in top])
 
     # compensation
     currency = stats["currency"]
@@ -324,13 +345,13 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
         weak = []
         if pay["disclosure_share"] < MIN_PAY_SHARE:
             weak.append(f"only {percent(pay['disclosure_share'])} of ads state pay")
-        if (pay["p75"] - pay["p25"]) / pay["median"] > MAX_PAY_SPREAD:
-            weak.append("salaries vary widely")
+        if pay["p75"] / pay["p25"] > MAX_PAY_RATIO:
+            weak.append(f"pay varies widely (p75 is {pay['p75'] / pay['p25']:.1f}x p25)")
         add("compensation", f"Median advertised pay is {money(pay['median'], currency)} a year; the middle "
                             f"50% of ads fall between {money(pay['p25'], currency)} and "
-                            f"{money(pay['p75'], currency)}.", pay["n_disclosed"], weak, pay["posting_ids"])
+                            f"{money(pay['p75'], currency)}.", pay["posting_ids"], weak)
     add("compensation", f"{percent(pay['disclosure_share'])} of relevant ads ({pay['n_disclosed']} of {n}) "
-                        f"state usable employer pay.", n, ids=pay["posting_ids"])
+                        f"state usable employer pay.", everyone, examples=pay["posting_ids"])
 
     # skills
     analysed = skills["postings_analysed"]
@@ -338,8 +359,10 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
         weak = []
         if row["share"] < MIN_SKILL_SHARE:
             weak.append(f"mentioned in under {percent(MIN_SKILL_SHARE)} of ads")
+        weak += concentration(row["posting_ids"], postings)
         add("skills", f"{row['skill']} is requested in {percent(row['share'])} of ads "
-                      f"({row['count']} of {analysed}).", row["count"], weak, row["posting_ids"])
+                      f"({row['count']} of {analysed}).", skills["analysed_ids"], weak,
+            examples=row["posting_ids"])
     return insights
 
 

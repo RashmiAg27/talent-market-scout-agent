@@ -507,7 +507,8 @@ def merge_analysis(state: AgentState):
     stats = {
         "demand": demand_stats(postings, datetime.now(timezone.utc)),
         "pay": pay,
-        "skills": {"postings_analysed": len(skills_by_id), "top": count_skills(skills_by_id)[:12]},
+        "skills": {"postings_analysed": len(skills_by_id), "analysed_ids": list(skills_by_id),
+                   "top": count_skills(skills_by_id)[:12]},
         "currency": currency,
         "primary_title": primary,
         "reported_matches": reported,
