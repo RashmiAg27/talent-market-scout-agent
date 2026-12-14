@@ -761,25 +761,34 @@ def short_summary(text: str, extra: str) -> str:
     return " ".join(sentences[:3])
 
 
+OUTLOOK_MEANING = {
+    "Favourable": "Few employers are competing for this profile, so standard pay and a clear ad should do.",
+    "Competitive": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
+    "Hard to fill": "Demand is high, so expect a longer time to hire or the need to pay a premium.",
+}
+OUTLOOK_LIMIT = "The rating uses demand only; the number of available candidates is not measured."
+
+
 def export_brief(brief: dict) -> dict:
     """The saved and downloaded brief: a short summary with the assignment's five parts.
     The web page keeps the full detail."""
     rec, notes = brief["recommendations"], brief["run_notes"]
     band = rec["salary_band"]
 
-    skills = [i for i in brief["insights"] if i["dimension"] == "skills"][:3]
-    key_findings = [i for i in brief["insights"]
-                    if i["dimension"] == "compensation" or i in skills
-                    or (i["dimension"] == "demand" and "most used title" not in i["statement"]
-                        and "staffing agencies" not in i["statement"])]
+    order = ("demand", "compensation", "skills")
+    findings = sorted(brief["insights"], key=lambda i: order.index(i["dimension"]))
+    signals = [f"{m['label']}: {m['display_value']} ({m['sample_note']})" for m in brief["key_metrics"]]
+    if brief["agency_note"]:
+        signals.append(brief["agency_note"].rstrip("."))
     # anything that changed what was searched belongs with the assumptions
     limits = [line for line in notes["timeline"]
               if line.startswith(("Only ", "The search cannot", "The search does not", "The extra details"))]
     return {
         "role": brief["role"], "location": brief["location"], "generated_on": brief["generated_on"],
         "summary": brief["summary"],
-        "insights": [{"finding": i["statement"], "confidence": i["confidence"],
-                      "postings_count": i["supporting_postings"]} for i in key_findings],
+        "insights": [{"dimension": i["dimension"], "finding": i["statement"], "confidence": i["confidence"],
+                      "postings_count": i["supporting_postings"],
+                      "confidence_reason": i["confidence_reason"]} for i in findings],
         "recommendations": {
             "suggested_job_title": rec["job_title"],
             "salary_band": {k: band[k] for k in ("low", "high", "currency", "period", "based_on_postings",
@@ -787,7 +796,11 @@ def export_brief(brief: dict) -> dict:
             "salary_note": rec["salary_note"],
             "top_skills": rec["lead_skills"],
         },
-        "hiring_outlook": brief["hiring_outlook"],
+        "hiring_outlook": {
+            **brief["hiring_outlook"],
+            "what_it_means": OUTLOOK_MEANING[brief["hiring_outlook"]["rating"]],
+            "signals": signals, "limitation": OUTLOOK_LIMIT,
+        },
         "run_notes": {
             "questions_and_answers": notes["questions_and_answers"],
             "postings_analysed": {
@@ -807,9 +820,12 @@ def to_markdown(brief: dict) -> str:
     band, counts = rec["salary_band"], notes["postings_analysed"]
     lines = [f"# Talent market brief: {brief['title']}", f"*{brief['meta_line']}*",
              "", "## Summary", out["summary"],
-             "", "## Insights", "| Finding | Confidence | Postings |", "|---|---|---|"]
-    lines += [f"| {cell(i['finding'])} | {i['confidence']} | {i['postings_count']} |"
-              for i in out["insights"]]
+             "", "## Insights"]
+    for dimension, heading in (("demand", "Demand"), ("compensation", "Pay"), ("skills", "Skills")):
+        if rows := [i for i in out["insights"] if i["dimension"] == dimension]:
+            lines += ["", f"### {heading}", "| Finding | Confidence | Postings | Based on |", "|---|---|---|---|"]
+            lines += [f"| {cell(i['finding'])} | {i['confidence']} | {i['postings_count']} | "
+                      f"{cell(i['confidence_reason'])} |" for i in rows]
 
     salary = (f"{money(band['low'], band['currency'])} to {money(band['high'], band['currency'])} a year "
               f"({band['confidence']} confidence, {band['based_on_postings']} ads)"
@@ -819,6 +835,10 @@ def to_markdown(brief: dict) -> str:
               f"- **Salary band:** {salary}",
               f"- **Top skills to lead with:** {', '.join(rec['top_skills']) or 'not enough data'}",
               "", "## Hiring outlook", f"**{outlook['rating']}**: {outlook['reason']}",
+              "", f"**What it means:** {outlook['what_it_means']}",
+              "", "**Signals behind it**", ""]
+    lines += [f"- {signal}" for signal in outlook["signals"]]
+    lines += ["", f"*{outlook['limitation']}*",
               "", "## Run notes", "", "**Questions and answers**", ""]
     lines += [f"- {qa['question']} Answer: {qa['answer']}" for qa in notes["questions_and_answers"]] \
         or ["- None: the request was clear."]

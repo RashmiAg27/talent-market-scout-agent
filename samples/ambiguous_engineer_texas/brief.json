@@ -5,44 +5,88 @@
   "summary": "We found 201 relevant postings from 109 different employers in Austin for a Software Engineer. The market is competitive with 44% of ads posted in the last 7 days and a median ad age of 9 days old.",
   "insights": [
     {
+      "dimension": "demand",
       "finding": "201 relevant postings were found and analysed.",
       "confidence": "High",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads"
     },
     {
+      "dimension": "demand",
+      "finding": "'Software Engineer' is the most used title: 82 of 201 ads.",
+      "confidence": "High",
+      "postings_count": 201,
+      "confidence_reason": "201 ads"
+    },
+    {
+      "dimension": "demand",
       "finding": "44% of ads were posted in the last 7 days; the median ad is 9 days old.",
       "confidence": "High",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads"
     },
     {
+      "dimension": "demand",
       "finding": "109 different employers are hiring; the most active are Oracle Corporation (25), Elastic (12), Amazon (9).",
       "confidence": "Medium",
-      "postings_count": 46
+      "postings_count": 46,
+      "confidence_reason": "46 ads; 25 from one employer"
     },
     {
+      "dimension": "demand",
+      "finding": "26 of 201 ads are from staffing agencies.",
+      "confidence": "Medium",
+      "postings_count": 201,
+      "confidence_reason": "201 ads; employer type is the model's judgement"
+    },
+    {
+      "dimension": "compensation",
       "finding": "Median advertised pay is USD 169,025 a year; the middle 50% of ads fall between USD 133,488 and USD 171,338.",
       "confidence": "Medium",
-      "postings_count": 40
+      "postings_count": 40,
+      "confidence_reason": "40 ads; only 20% of ads state pay"
     },
     {
+      "dimension": "compensation",
       "finding": "20% of relevant ads (40 of 201) state usable employer pay.",
       "confidence": "High",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads"
     },
     {
+      "dimension": "skills",
       "finding": "Java is requested in 5% of ads (11 of 201).",
       "confidence": "Medium",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads; mentioned in under 15% of ads"
     },
     {
+      "dimension": "skills",
       "finding": "C++ is requested in 3% of ads (7 of 201).",
       "confidence": "Medium",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads; mentioned in under 15% of ads"
     },
     {
+      "dimension": "skills",
       "finding": "Linux is requested in 3% of ads (6 of 201).",
       "confidence": "Medium",
-      "postings_count": 201
+      "postings_count": 201,
+      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "React is requested in 3% of ads (6 of 201).",
+      "confidence": "Medium",
+      "postings_count": 201,
+      "confidence_reason": "201 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": ".NET is requested in 2% of ads (5 of 201).",
+      "confidence": "Medium",
+      "postings_count": 201,
+      "confidence_reason": "201 ads; mentioned in under 15% of ads"
     }
   ],
   "recommendations": {
@@ -66,7 +110,16 @@
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "About 340 matching ads are listed; 109 employers are advertising 201 relevant roles, and 40 of those ads show pay."
+    "reason": "About 340 matching ads are listed; 109 employers are advertising 201 relevant roles, and 40 of those ads show pay.",
+    "what_it_means": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
+    "signals": [
+      "Relevant ads found: 201 (109 employers)",
+      "Median advertised pay: USD 169K (40 ads)",
+      "Ads that show pay: 20% (40 of 201 ads)",
+      "Posted in last 7 days: 44% (median 9 days old)",
+      "26 of 201 ads are from staffing agencies"
+    ],
+    "limitation": "The rating uses demand only; the number of available candidates is not measured."
   },
   "run_notes": {
     "questions_and_answers": [

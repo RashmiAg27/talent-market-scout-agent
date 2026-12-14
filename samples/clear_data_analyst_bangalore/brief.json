@@ -5,44 +5,81 @@
   "summary": "We found 55 relevant postings across 49 different employers for Data Analyst in Bangalore. The market outlook is competitive based on the available job postings.",
   "insights": [
     {
+      "dimension": "demand",
       "finding": "55 relevant postings were found and analysed.",
       "confidence": "High",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads"
     },
     {
+      "dimension": "demand",
+      "finding": "'Data Analyst' is the most used title: 26 of 55 ads.",
+      "confidence": "High",
+      "postings_count": 55,
+      "confidence_reason": "55 ads"
+    },
+    {
+      "dimension": "demand",
       "finding": "38% of ads were posted in the last 7 days; the median ad is 10 days old.",
       "confidence": "High",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads"
     },
     {
+      "dimension": "demand",
       "finding": "49 different employers are hiring; the most active are Eurofins GSC IT DC (3), Smiths Detection (2), Target (2).",
       "confidence": "Low",
-      "postings_count": 7
+      "postings_count": 7,
+      "confidence_reason": "7 ads; 3 from one employer"
     },
     {
+      "dimension": "demand",
+      "finding": "4 of 55 ads are from staffing agencies.",
+      "confidence": "Medium",
+      "postings_count": 55,
+      "confidence_reason": "55 ads; employer type is the model's judgement"
+    },
+    {
+      "dimension": "compensation",
       "finding": "Not enough ads state pay to give a range (4 of 55; at least 5 are needed).",
       "confidence": "Low",
-      "postings_count": 4
+      "postings_count": 4,
+      "confidence_reason": "4 ads"
     },
     {
+      "dimension": "compensation",
       "finding": "7% of relevant ads (4 of 55) state usable employer pay.",
       "confidence": "High",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads"
     },
     {
+      "dimension": "skills",
       "finding": "SQL is requested in 9% of ads (5 of 55).",
       "confidence": "Low",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
     },
     {
+      "dimension": "skills",
       "finding": "Artificial Intelligence is requested in 7% of ads (4 of 55).",
       "confidence": "Low",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
     },
     {
+      "dimension": "skills",
       "finding": "Data Analysis is requested in 7% of ads (4 of 55).",
       "confidence": "Low",
-      "postings_count": 55
+      "postings_count": 55,
+      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
+    },
+    {
+      "dimension": "skills",
+      "finding": "Business Intelligence is requested in 5% of ads (3 of 55).",
+      "confidence": "Low",
+      "postings_count": 55,
+      "confidence_reason": "55 ads; mentioned in under 15% of ads; 2 from one employer"
     }
   ],
   "recommendations": {
@@ -58,7 +95,16 @@
   },
   "hiring_outlook": {
     "rating": "Competitive",
-    "reason": "49 employers are advertising 55 relevant roles, and 4 of those ads show pay."
+    "reason": "49 employers are advertising 55 relevant roles, and 4 of those ads show pay.",
+    "what_it_means": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
+    "signals": [
+      "Relevant ads found: 55 (49 employers)",
+      "Median advertised pay: Not enough data (4 ads)",
+      "Ads that show pay: 7% (4 of 55 ads)",
+      "Posted in last 7 days: 38% (median 10 days old)",
+      "4 of 55 ads are from staffing agencies"
+    ],
+    "limitation": "The rating uses demand only; the number of available candidates is not measured."
   },
   "run_notes": {
     "questions_and_answers": [],

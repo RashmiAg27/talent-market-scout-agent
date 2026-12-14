@@ -614,7 +614,9 @@ def test_files_follow_the_assignment_format(setup, tmp_path):
     parts = ["summary", "insights", "recommendations", "hiring_outlook", "run_notes"]
     assert [k for k in saved if k in parts] == parts
     assert set(saved) == {"role", "location", "generated_on", "data_source", *parts}
-    assert set(saved["insights"][0]) == {"finding", "confidence", "postings_count"}
+    assert set(saved["insights"][0]) == {"dimension", "finding", "confidence", "postings_count",
+                                         "confidence_reason"}
+    assert set(saved["hiring_outlook"]) == {"rating", "reason", "what_it_means", "signals", "limitation"}
     assert set(saved["recommendations"]) == {"suggested_job_title", "salary_band", "salary_note",
                                              "top_skills"}
     assert set(saved["run_notes"]) == {"questions_and_answers", "postings_analysed", "assumptions"}
