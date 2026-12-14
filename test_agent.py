@@ -519,6 +519,19 @@ def test_live_clarity_prompt():
     assert len(questions) == 1 and "domain" not in questions[0].lower()
 
 
+def test_ask_only_from_the_brief(setup, monkeypatch):
+    replies = iter([b.BriefAnswer(found=True, answer="There are 40 relevant ads."),
+                    b.BriefAnswer(found=True, answer="Pay rose by 73%."),
+                    b.BriefAnswer(found=False)])
+    graph = setup(Client([posting(i) for i in range(40)]), handlers={b.BriefAnswer: lambda u: next(replies)})
+    monkeypatch.setattr(b, "workflow", graph)
+    run(graph, REQUEST, "ask")
+    assert b.answer_question("ask", "How many ads?") == "There are 40 relevant ads."
+    assert b.answer_question("ask", "Did pay rise?") == b.NOT_IN_BRIEF      # invented number
+    assert b.answer_question("ask", "Who is the CEO?") == b.NOT_IN_BRIEF
+    assert b.answer_question("unknown thread", "Anything?") == b.NOT_IN_BRIEF
+
+
 def test_titles_come_from_the_ads(setup):
     assert analysis.clean_title("Sr. Data Analyst II - Pune (Job ID 42)") == "Data Analyst"
     rows = [posting(i, title="Junior Data Analyst" if i < 30 else "BI Analyst") for i in range(40)]

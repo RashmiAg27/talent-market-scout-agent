@@ -44,10 +44,10 @@ from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows
                       key_metrics, money, normalise, pay_stats, recommended_title, salary_band,
                       salary_stats, save_run, short_date, skill_stats, stand_out_tips, title_stats,
                       to_markdown, filter_note, without_repeats)
-from schemas import (CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT,
-                     PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck,
-                     DataWindow, EmployerBatch, HiringOutlook, MarketBrief, Recommendation,
-                     RelevanceResult, RunNotes, SearchPlan, TitleStat)
+from schemas import (ASK_PROMPT, CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT,
+                     NARRATE_PROMPT, PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefAnswer,
+                     BriefNarrative, ClarityCheck, DataWindow, EmployerBatch, HiringOutlook, MarketBrief,
+                     Recommendation, RelevanceResult, RunNotes, SearchPlan, TitleStat)
 from tools import get_rate, run_search, search_jobs
 
 # =============================================================================
@@ -667,6 +667,26 @@ def write_brief(state: AgentState):
         summary=narrative.summary,
     )
     return {"brief": brief.model_dump()}
+
+
+# ---- follow-up questions about a finished brief (not a graph node) ------------
+NOT_IN_BRIEF = "I don't have that in this brief."
+
+
+def answer_question(thread_id: str, question: str) -> str:
+    """One model call over the brief kept in this thread's state. No job searches."""
+    brief = workflow.get_state(run_config(thread_id)).values.get("brief")
+    if not brief or not question.strip():
+        return NOT_IN_BRIEF
+    context = json.dumps(brief, ensure_ascii=False)
+    try:
+        reply = ask_model(BriefAnswer, ASK_PROMPT, f"BRIEF:\n{context}\n\nQUESTION: {question.strip()}")
+    except Exception as exc:
+        return f"The question could not be answered ({short_error(exc)})."
+    # the same guard as the brief itself: no number that the brief does not contain
+    if not reply.found or numbers_in(reply.answer) - numbers_in(context):
+        return NOT_IN_BRIEF
+    return reply.answer.strip() or NOT_IN_BRIEF
 
 
 # =============================================================================

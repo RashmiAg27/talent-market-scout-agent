@@ -20,7 +20,7 @@ except FileNotFoundError:  # running locally with .env instead
     pass
 
 from analysis import link  # noqa: E402
-from backend import run_config, setup_problem, to_markdown, workflow  # noqa: E402
+from backend import answer_question, run_config, setup_problem, to_markdown, workflow  # noqa: E402
 
 # what to show as each node finishes
 STEPS = {
@@ -200,6 +200,17 @@ def show_brief(brief):
     st.caption(f"Data: {brief['data_source']}")
 
 
+def ask_about_brief():
+    st.subheader("Ask about this brief")
+    with st.form("ask"):
+        question = st.text_input("Your question")
+        if st.form_submit_button("Ask") and question.strip():
+            st.session_state.answer = (question, answer_question(st.session_state.thread_id, question))
+    if reply := st.session_state.get("answer"):
+        st.markdown(f"**{reply[0]}**")
+        st.write(reply[1])
+
+
 brief = st.session_state.get("brief")
 if not brief:
     st.title("Talent Market Scout")
@@ -224,6 +235,7 @@ with st.expander("New search", expanded=not brief), st.form("request"):
         else:
             st.session_state.thread_id = str(uuid.uuid4())
             st.session_state.brief = None
+            st.session_state.answer = None
             # without a name, preferences stay private to this browser session
             session_user = st.session_state.setdefault("anonymous_id", str(uuid.uuid4()))
             advance({"role": role, "location": location, "seniority": seniority,
@@ -253,3 +265,4 @@ if pause:  # the graph is waiting for a human
 
 elif brief:
     show_brief(brief)
+    ask_about_brief()
