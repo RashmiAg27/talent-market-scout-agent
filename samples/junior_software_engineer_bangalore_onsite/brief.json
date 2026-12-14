@@ -1,0 +1,145 @@
+{
+  "role": "Software Engineer",
+  "location": "Bangalore",
+  "generated_on": "2026-12-14",
+  "summary": "You are hiring a Junior Software Engineer in Bangalore in a competitive market backed by 144 relevant ads from 98 employers. The median advertised pay is ₹18.8L a year, with the middle 50% of ads falling between ₹12.5L and ₹25.0L.",
+  "insights": [
+    {
+      "dimension": "demand",
+      "finding": "144 relevant postings were found and analysed.",
+      "confidence": "High",
+      "postings_count": 144,
+      "confidence_reason": "144 ads"
+    },
+    {
+      "dimension": "demand",
+      "finding": "'Software Engineer' is the most used title: 35 of 144 ads.",
+      "confidence": "High",
+      "postings_count": 144,
+      "confidence_reason": "144 ads"
+    },
+    {
+      "dimension": "demand",
+      "finding": "25% of ads were posted in the last 7 days; the median ad is 20.5 days old.",
+      "confidence": "High",
+      "postings_count": 144,
+      "confidence_reason": "144 ads"
+    },
+    {
+      "dimension": "demand",
+      "finding": "98 different employers are hiring; the most active are PrimeTalentBridge (7), Trigent Software Private Limited (6), Aqilea (5).",
+      "confidence": "Low",
+      "postings_count": 18,
+      "confidence_reason": "18 ads; 7 from one employer"
+    },
+    {
+      "dimension": "demand",
+      "finding": "34 of 144 ads are from staffing agencies.",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; employer type is the model's judgement"
+    },
+    {
+      "dimension": "compensation",
+      "finding": "Median advertised pay is ₹18.8L a year; the middle 50% of ads fall between ₹12.5L and ₹25.0L.",
+      "confidence": "Medium",
+      "postings_count": 36,
+      "confidence_reason": "36 ads; pay varies widely (p75 is 2.0x p25)"
+    },
+    {
+      "dimension": "compensation",
+      "finding": "25% of relevant ads (36 of 144) state usable employer pay.",
+      "confidence": "High",
+      "postings_count": 144,
+      "confidence_reason": "144 ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "Python is requested in 10% of ads (14 of 144).",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "React is requested in 9% of ads (13 of 144).",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "C# is requested in 7% of ads (10 of 144).",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": "Angular is requested in 6% of ads (9 of 144).",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; mentioned in under 15% of ads"
+    },
+    {
+      "dimension": "skills",
+      "finding": ".NET is requested in 6% of ads (8 of 144).",
+      "confidence": "Medium",
+      "postings_count": 144,
+      "confidence_reason": "144 ads; mentioned in under 15% of ads"
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Junior Software Engineer",
+    "salary_band": {
+      "low": 1250000,
+      "high": 2500000,
+      "currency": "INR",
+      "period": "year",
+      "based_on_postings": 36,
+      "confidence": "Medium"
+    },
+    "salary_note": "Offer ₹12.5L to ₹25.0L a year, the middle 50% of 36 ads that state pay.",
+    "top_skills": [
+      "Python",
+      "React",
+      "Angular",
+      "SQL",
+      "Java"
+    ]
+  },
+  "hiring_outlook": {
+    "rating": "Competitive",
+    "reason": "98 employers are advertising 144 relevant junior roles, and 36 of those ads show pay.",
+    "what_it_means": "Many employers are chasing the same profile, so pay and the quality of the ad matter.",
+    "signals": [
+      "Relevant ads found: 144 (98 employers)",
+      "Median advertised pay: ₹18.8L (36 ads)",
+      "Ads that show pay: 25% (36 of 144 ads)",
+      "Posted in last 7 days: 25% (median 20.5 days old)",
+      "34 of 144 ads are from staffing agencies"
+    ],
+    "limitation": "The rating uses demand only; the number of available candidates is not measured."
+  },
+  "run_notes": {
+    "questions_and_answers": [],
+    "postings_analysed": {
+      "fetched": 465,
+      "relevant": 144,
+      "read_for_skills": 144,
+      "with_stated_pay": 36
+    },
+    "assumptions": [
+      "Only 14 relevant postings, so retry 1 added titles ['Software Engineer', 'Developer'] and included ads up to 60 days old.",
+      "Searched nationwide within India",
+      "Targeting standard software engineer postings",
+      "The user edited the search plan: {'title_variants': ['Junior Software Engineer', 'Software Developer', 'Full Stack developer']}.",
+      "Discarded 4 extracted skill mentions not found in the ad text.",
+      "Pay is the midpoint of each ad's range, per year (hourly x 2080, daily x 260, weekly x 52, monthly x 12)."
+    ],
+    "about_this_data": [
+      "Only 4 of 144 ads are junior-level by their title, so some figures include other levels."
+    ]
+  },
+  "data_source": "The Adzuna API (https://www.adzuna.co.uk)"
+}
