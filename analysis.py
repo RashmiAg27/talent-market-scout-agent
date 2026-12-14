@@ -18,6 +18,7 @@ MAX_EMPLOYER_SHARE = 0.30  # one level down if one employer supplies more of the
 MAX_PAY_RATIO = 1.8        # one level down if p75 / p25 of pay is wider than this
 MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
 MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
+MIN_SKILL_ADS = 3          # skills seen in fewer ads than this are not shown
 MIN_PAY_FOR_BAND = 5       # no median and no salary band from fewer salaries than this
 MIN_PAY_FOR_TAILS = 20     # p10 and p90 need at least this many salaries
 OUTLIER_MULTIPLE = 3       # pay above this many times the median is flagged, not dropped
@@ -121,7 +122,7 @@ def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str, str 
 # canonical name -> spellings that mean the same thing
 ALIASES = {
     "PostgreSQL": ["postgresql", "postgres", "postgre sql"],
-    "JavaScript": ["javascript", "js", "java script"],
+    "JavaScript": ["javascript", "js", "java script", "es6"],
     "TypeScript": ["typescript", "ts"],
     "Node.js": ["node.js", "nodejs", "node js", "node"],
     "React": ["react", "react.js", "reactjs"],
@@ -137,14 +138,20 @@ ALIASES = {
     ".NET": [".net", "dotnet", "dot net"],
     "Go": ["golang", "go"],
     "Communication": ["communication", "communicate", "communicating"],
-    "Data Analysis": ["data analysis", "data analytics"],
+    "Data Analysis": ["data analysis", "data analytics", "analytics"],
+    "C++": ["c++", "cpp"],
 }
 ALIAS_LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
+
+# skills whose version number is not a different skill: "C++11" is C++, "Python 3" is Python
+VERSIONED = re.compile(r"(c\+\+|python|java|html|css|angular|php|spring|vue|\.net)\s*v?\d+(\.\d+)*")
 
 
 def skill_key(skill: str) -> str:
     text = re.sub(r"\s+", " ", skill.lower()).strip(" ,:;").rstrip(".")
-    return re.sub(r"\s+skills?$", "", text)
+    text = re.sub(r"\s+skills?$", "", text)
+    versioned = VERSIONED.fullmatch(text)
+    return versioned.group(1) if versioned else text
 
 
 def canonical(skill: str) -> str:
@@ -152,7 +159,12 @@ def canonical(skill: str) -> str:
     if key in ALIAS_LOOKUP:
         return ALIAS_LOOKUP[key]
     name = skill.strip(" ,:;").rstrip(".")
-    return name.upper() if len(key) <= 3 else re.sub(r"(?i)\s+skills?$", "", name)
+    if VERSIONED.fullmatch(name.lower()):
+        name = re.sub(r"\s*[vV]?\d+(\.\d+)*$", "", name)
+    if len(key) <= 3:
+        return name.upper()
+    name = re.sub(r"(?i)\s+skills?$", "", name)
+    return name.capitalize() if name.islower() else name
 
 
 def merge_key(name: str) -> str:
@@ -169,6 +181,8 @@ def grounded(skill: str, text: str) -> bool:
     """True if the ad really mentions this skill. This stops the model from inventing
     skills that are merely typical for the role."""
     text = text.lower()
+    # drop version numbers in the ad too, so "C++" is found in "C++11"
+    text = re.sub(r"(c\+\+|python|java|html|css|angular|php|spring|vue|\.net)\s*v?\d+(\.\d+)*", r"\1 ", text)
     spellings = {skill_key(skill), *ALIASES.get(canonical(skill), [])}
     if any(s and mentions(s, text, whole=True) for s in spellings):
         return True
@@ -179,8 +193,14 @@ def grounded(skill: str, text: str) -> bool:
         for w in words)
 
 
-def count_skills(skills_by_posting: dict[str, list[str]]) -> list[dict]:
-    """Count each skill once per posting, most common first."""
+def count_skills(skills_by_posting: dict[str, list[str]], required: dict | None = None,
+                 preferred: dict | None = None) -> list[dict]:
+    """Count each skill once per posting, most common first. `kind` says whether the ads that
+    make a distinction call it required or only preferred."""
+    def marked(source, posting_ids, key):
+        return sum(key in {merge_key(canonical(s)) for s in (source or {}).get(i, [])}
+                   for i in posting_ids)
+
     ids, spellings = defaultdict(set), defaultdict(Counter)
     for posting_id, skills in skills_by_posting.items():
         for skill in skills:
@@ -190,8 +210,12 @@ def count_skills(skills_by_posting: dict[str, list[str]]) -> list[dict]:
             ids[merge_key(name)].add(posting_id)
             spellings[merge_key(name)][name] += 1
     total = len(skills_by_posting)
-    rows = [{"skill": spellings[k].most_common(1)[0][0], "count": len(v),
-             "share": len(v) / total, "posting_ids": sorted(v)} for k, v in ids.items()]
+    rows = []
+    for k, v in ids.items():
+        need, nice = marked(required, v, k), marked(preferred, v, k)
+        rows.append({"skill": spellings[k].most_common(1)[0][0], "count": len(v),
+                     "share": len(v) / total, "posting_ids": sorted(v),
+                     "kind": "must_have" if need > nice else "nice_to_have" if nice > need else "unknown"})
     return sorted(rows, key=lambda r: (-r["count"], r["skill"].lower()))
 
 

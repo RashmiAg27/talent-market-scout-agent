@@ -38,9 +38,9 @@ from langgraph.store.base import BaseStore
 from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
-from analysis import (MIN_PAY_FOR_BAND, OUTLIER_MULTIPLE, build_insights, count_skills, dedupe,
-                      demand_stats, grounded, hiring_outlook, money, normalise, pay_stats, save_run,
-                      to_markdown)
+from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, build_insights, count_skills,
+                      dedupe, demand_stats, grounded, hiring_outlook, money, normalise, pay_stats,
+                      save_run, to_markdown)
 from schemas import (CLARITY_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT, PLAN_PROMPT,
                      RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck, HiringOutlook,
                      MarketBrief, Recommendation, RelevanceResult, RunNotes, SalaryBand, SearchPlan)
@@ -434,30 +434,37 @@ def analyse_batch(payload: dict):
     batch = payload["batch"]
     # short numbers instead of long ids: fewer tokens and fewer copy mistakes
     texts = {i: f"{p['title']}. {p['description'][:800]}" for i, p in enumerate(batch, 1)}
-    try:
-        result = ask_model(BatchExtraction, EXTRACT_PROMPT, json.dumps(texts, ensure_ascii=False))
-    except Exception as exc:
-        return {"batch_results": [{"index": payload["index"], "skills": {}, "dropped": 0,
-                                   "error": short_error(exc)}]}
+    found, error = {}, None
+    for _ in range(2):  # models sometimes skip postings: ask once more for those
+        missing = {i: text for i, text in texts.items() if i not in found}
+        if not missing:
+            break
+        try:
+            result = ask_model(BatchExtraction, EXTRACT_PROMPT, json.dumps(missing, ensure_ascii=False))
+        except Exception as exc:
+            error = None if found else short_error(exc)
+            break
+        found |= {item.number: item for item in result.postings if item.number in missing}
 
-    skills, dropped = {}, 0
-    for item in result.postings:
-        if item.number not in texts:
-            continue
-        kept = [s for s in item.skills if grounded(s, texts[item.number])]
+    skills, required, preferred, dropped = {}, {}, {}, 0
+    for number, item in found.items():
+        kept = [s for s in item.skills if grounded(s, texts[number])]
         dropped += len(item.skills) - len(kept)
-        skills[batch[item.number - 1]["id"]] = kept
-    return {"batch_results": [{"index": payload["index"], "skills": skills, "dropped": dropped,
-                               "error": None}]}
+        posting_id = batch[number - 1]["id"]
+        skills[posting_id], required[posting_id], preferred[posting_id] = kept, item.required, item.preferred
+    return {"batch_results": [{"index": payload["index"], "skills": skills, "required": required,
+                               "preferred": preferred, "dropped": dropped, "error": error}]}
 
 
 def merge_analysis(state: AgentState):
     """Merge the batches and calculate every number. No LLM here."""
     postings = relevant_postings(state)
     results = state.get("batch_results", [])
-    skills_by_id = {}
+    skills_by_id, required, preferred = {}, {}, {}
     for result in results:
         skills_by_id |= result["skills"]
+        required |= result.get("required", {})
+        preferred |= result.get("preferred", {})
 
     warnings, assumptions = [], []
     if len(postings) < MIN_RELEVANT:
@@ -467,6 +474,9 @@ def merge_analysis(state: AgentState):
     if failed:
         warnings.append(f"Skill extraction failed for {len(failed)} of {len(results)} batches "
                         f"({failed[0]['error']}); skill shares use the other batches only.")
+    if len(skills_by_id) < len(postings):
+        assumptions.append(f"Skills were read from {len(skills_by_id)} of {len(postings)} relevant ads; "
+                           f"the model returned nothing for the rest. Skill shares use the ads read.")
     dropped = sum(r["dropped"] for r in results)
     if dropped:
         assumptions.append(f"Discarded {dropped} extracted skill mentions not found in the ad text.")
@@ -516,7 +526,8 @@ def merge_analysis(state: AgentState):
         "demand": demand_stats(postings, datetime.now(timezone.utc)),
         "pay": pay,
         "skills": {"postings_analysed": len(skills_by_id), "analysed_ids": list(skills_by_id),
-                   "top": count_skills(skills_by_id)[:12]},
+                   "top": [r for r in count_skills(skills_by_id, required, preferred)
+                           if r["count"] >= MIN_SKILL_ADS][:12]},
         "currency": currency,
         "primary_title": primary,
         "reported_matches": reported,

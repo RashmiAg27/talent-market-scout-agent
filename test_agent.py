@@ -462,6 +462,31 @@ def test_wide_pay_spread_is_downgraded(setup):
     assert pay["postings_count"] == 40
 
 
+def test_skill_versions_merge_and_count_once():
+    assert analysis.canonical("C++11") == analysis.canonical("C++ 14") == "C++"
+    assert analysis.canonical("Python 3") == "Python" and analysis.canonical("S3") == "S3"
+    assert analysis.grounded("C++", "Strong C++17 needed")
+    rows = analysis.count_skills({"a": ["C++11", "C++14", "c++"], "b": ["C++"]},
+                                 required={"a": ["C++"]})
+    assert len(rows) == 1 and rows[0]["count"] == 2 and rows[0]["kind"] == "must_have"
+
+
+def test_rare_skills_hidden_and_denominator_is_what_was_analysed(setup):
+    def partial(user):  # the model never returns the posting that mentions Fortran
+        texts = json.loads(user)
+        return b.BatchExtraction(postings=[
+            schemas.PostingSkills(number=int(n), skills=["SQL", "Excel"] if int(n) <= 2 else ["SQL"])
+            for n, text in texts.items() if "Fortran" not in text])
+
+    rows = [posting(i, description="SQL, Excel, Fortran" if i == 39 else "SQL and Excel")
+            for i in range(40)]
+    result = run(setup(Client(rows), handlers={b.BatchExtraction: partial}))
+    assert result["brief"]["run_notes"]["postings_analysed_for_skills"] == 39
+    skills = result["stats"]["skills"]
+    assert skills["postings_analysed"] == 39
+    assert [r["skill"] for r in skills["top"]] == ["SQL"]      # Excel is in only 2 ads
+
+
 def test_pay_periods_outliers_and_dominant_employer():
     monthly = analysis.yearly_salary(posting(1, salary_min=5_000, salary_max=5_000), "USD")
     assert monthly == (60_000, "ok", "month")
