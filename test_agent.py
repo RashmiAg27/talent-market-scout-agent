@@ -380,7 +380,8 @@ def test_real_model_classes_accept_tool_and_schemas(monkeypatch):
 
 # ---- helpers -----------------------------------------------------------------
 def test_salaries_skills_confidence_links():
-    pay = lambda lo, hi=None, cur="USD", **kw: analysis.yearly_salary(posting(1, salary_min=lo, salary_max=hi, **kw), cur)
+    pay = lambda lo, hi=None, cur="USD", **kw: analysis.yearly_salary(
+        posting(1, salary_min=lo, salary_max=hi, **kw), cur)[:2]
     assert pay(90_000, 110_000) == (100_000, "ok") and pay(25, 25) == (52_000, "ok")
     assert pay(5_000, 5_000) == (60_000, "ok")
     assert pay(400, 400, description="Rate: 400 per day") == (104_000, "ok")
@@ -459,6 +460,25 @@ def test_wide_pay_spread_is_downgraded(setup):
     pay = next(i for i in brief["insights"] if i["finding"].startswith("Median advertised"))
     assert pay["confidence"] == "Medium" and "varies widely" in pay["confidence_reason"]
     assert pay["postings_count"] == 40
+
+
+def test_pay_periods_outliers_and_dominant_employer():
+    monthly = analysis.yearly_salary(posting(1, salary_min=5_000, salary_max=5_000), "USD")
+    assert monthly == (60_000, "ok", "month")
+    rows = [posting(i, company="Big Co" if i < 3 else f"C{i}", salary_min=v, salary_max=v)
+            for i, v in enumerate([100_000, 100_000, 100_000, 50_000, 60_000, 400_000])]
+    stats = analysis.pay_stats(rows, "USD")
+    assert stats["outlier_ids"] == ["5"] and stats["n_disclosed"] == 6   # flagged, not dropped
+    assert stats["top_employer"] == "Big Co" and stats["median_excluding_top_employer"] == 60_000
+    assert stats["p10"] is None and {a["period"] for a in stats["ads"]} == {"year"}
+
+
+def test_fewer_than_five_salaries_gives_no_band(setup):
+    rows = [posting(i) if i < 4 else posting(i, salary_min=None, salary_max=None) for i in range(40)]
+    brief = run(setup(Client(rows)))["brief"]
+    assert brief["recommendations"]["salary_band"] is None
+    assert not any(i["finding"].startswith("Median advertised") for i in brief["insights"])
+    assert any(i["finding"].startswith("Not enough ads state pay") for i in brief["insights"])
 
 
 def test_each_insight_shows_its_own_sample(setup):

@@ -38,8 +38,9 @@ from langgraph.store.base import BaseStore
 from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
-from analysis import (MIN_PAY_FOR_BAND, build_insights, count_skills, dedupe, demand_stats, grounded,
-                      hiring_outlook, money, normalise, pay_stats, save_run, to_markdown)
+from analysis import (MIN_PAY_FOR_BAND, OUTLIER_MULTIPLE, build_insights, count_skills, dedupe,
+                      demand_stats, grounded, hiring_outlook, money, normalise, pay_stats, save_run,
+                      to_markdown)
 from schemas import (CLARITY_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT, PLAN_PROMPT,
                      RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck, HiringOutlook,
                      MarketBrief, Recommendation, RelevanceResult, RunNotes, SalaryBand, SearchPlan)
@@ -492,6 +493,13 @@ def merge_analysis(state: AgentState):
     if pay["n_disclosed"]:
         assumptions.append("Pay is the midpoint of each ad's range, per year "
                            "(hourly x 2080, daily x 260, weekly x 52, monthly x 12).")
+    if pay["top_employer"]:
+        warnings.append(f"{pay['top_employer']} supplies {pay['top_employer_share']:.0%} of the pay figures; "
+                        f"without them the median is "
+                        f"{money(pay['median_excluding_top_employer'], currency)}.")
+    if pay["outlier_ids"]:
+        warnings.append(f"{len(pay['outlier_ids'])} ads state pay above {OUTLIER_MULTIPLE} times the "
+                        f"median; they are kept and marked in the evidence.")
 
     # "reported matches": the job board's own count for the main title, latest search area
     plan = state.get("search_plan", {})

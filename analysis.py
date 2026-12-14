@@ -18,7 +18,9 @@ MAX_EMPLOYER_SHARE = 0.30  # one level down if one employer supplies more of the
 MAX_PAY_RATIO = 1.8        # one level down if p75 / p25 of pay is wider than this
 MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
 MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
-MIN_PAY_FOR_BAND = 5       # no salary band from fewer salaries than this
+MIN_PAY_FOR_BAND = 5       # no median and no salary band from fewer salaries than this
+MIN_PAY_FOR_TAILS = 20     # p10 and p90 need at least this many salaries
+OUTLIER_MULTIPLE = 3       # pay above this many times the median is flagged, not dropped
 
 # Hiring outlook (demand-side signals only)
 HARD_OPEN_ADS = 2000       # this much estimated demand alone means hard to fill
@@ -81,12 +83,13 @@ def stated_period(text: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def annualise(value: float, currency: str, hint: str | None) -> float | None:
+def annualise(value: float, currency: str, hint: str | None) -> tuple[float, str] | None:
+    """(yearly amount, the period the ad's figure was read as), or None if it cannot be told."""
     hourly, monthly, yearly = RANGES[currency]
     if value > yearly[1]:
         return None
     if value >= yearly[0]:
-        return value
+        return value, "year"
     if hint:
         period = hint
     elif hourly[0] <= value <= hourly[1]:
@@ -96,22 +99,22 @@ def annualise(value: float, currency: str, hint: str | None) -> float | None:
     else:
         return None
     result = value * PER_YEAR[period]
-    return result if yearly[0] <= result <= yearly[1] else None
+    return (result, period) if yearly[0] <= result <= yearly[1] else None
 
 
-def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str]:
-    """(yearly midpoint, status). Status: ok | none | predicted | unusable."""
+def yearly_salary(posting: dict, currency: str) -> tuple[float | None, str, str | None]:
+    """(yearly midpoint, status, original period). Status: ok | none | predicted | unusable."""
     raw = [v for v in (posting.get("salary_min"), posting.get("salary_max")) if v and v > 0]
     if not raw:
-        return None, "none"
+        return None, "none", None
     if posting.get("salary_is_predicted"):
-        return None, "predicted"  # Adzuna's own estimate, not what the employer offers
+        return None, "predicted", None  # Adzuna's own estimate, not what the employer offers
     hint = stated_period(f"{posting.get('title', '')} {posting.get('description', '')}")
     values = [annualise(v, currency, hint) for v in raw]
     values = [v for v in values if v is not None]
     if not values:
-        return None, "unusable"
-    return sum(values) / len(values), "ok"
+        return None, "unusable", None
+    return sum(v for v, _ in values) / len(values), "ok", values[0][1]
 
 
 # ---- skills --------------------------------------------------------------
@@ -236,14 +239,14 @@ def demand_stats(postings: list[dict], now: datetime) -> dict:
 def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
     values, ids, ads, statuses = [], [], [], Counter()
     for p in postings:
-        value, status = yearly_salary(p, currency)
+        value, status, period = yearly_salary(p, currency)
         statuses[status] += 1
         if value is not None:
             values.append(value * rate)
             ids.append(p["id"])
-            ads.append({"company": p.get("company") or "Employer not named", "title": p.get("title", ""),
-                        "posted": p.get("created", "")[:10], "pay": round(value * rate),
-                        "url": p.get("url", "")})
+            ads.append({"id": p["id"], "company": p.get("company") or "Employer not named",
+                        "title": p.get("title", ""), "posted": p.get("created", "")[:10],
+                        "pay": round(value * rate), "period": period, "url": p.get("url", "")})
 
     n = len(values)
     if n >= 2:
@@ -253,9 +256,31 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
     else:
         p25 = median = p75 = None
     rounded = lambda v: None if v is None else round(v)
+
+    p10 = p90 = None
+    if n >= MIN_PAY_FOR_TAILS:
+        deciles = statistics.quantiles(values, n=10, method="inclusive")
+        p10, p90 = deciles[0], deciles[-1]
+    for ad in ads:
+        ad["outlier"] = ad["pay"] > OUTLIER_MULTIPLE * median
+
+    # is one employer dominating the pay sample?
+    employers = Counter(employer_key(a["company"]) for a in ads if a["company"] != "Employer not named")
+    top_employer, top_share, without_top = None, 0.0, None
+    if employers:
+        key, count = employers.most_common(1)[0]
+        top_share = count / n
+        if top_share > MAX_EMPLOYER_SHARE and count < n and count > 1:
+            top_employer = next(a["company"] for a in ads if employer_key(a["company"]) == key)
+            without_top = round(statistics.median(
+                v for v, a in zip(values, ads) if employer_key(a["company"]) != key))
     return {
         "n_disclosed": n,
         "disclosure_share": n / len(postings) if postings else 0.0,
+        "p10": rounded(p10), "p90": rounded(p90),
+        "top_employer": top_employer, "top_employer_share": top_share,
+        "median_excluding_top_employer": without_top,
+        "outlier_ids": [a["id"] for a in ads if a["outlier"]],
         "p25": rounded(p25), "median": rounded(median), "p75": rounded(p75),
         "excluded_predicted": statuses["predicted"],
         "excluded_unusable": statuses["unusable"],
@@ -341,7 +366,7 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
 
     # compensation
     currency = stats["currency"]
-    if pay["n_disclosed"]:
+    if pay["n_disclosed"] >= MIN_PAY_FOR_BAND:
         weak = []
         if pay["disclosure_share"] < MIN_PAY_SHARE:
             weak.append(f"only {percent(pay['disclosure_share'])} of ads state pay")
@@ -350,6 +375,9 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
         add("compensation", f"Median advertised pay is {money(pay['median'], currency)} a year; the middle "
                             f"50% of ads fall between {money(pay['p25'], currency)} and "
                             f"{money(pay['p75'], currency)}.", pay["posting_ids"], weak)
+    else:
+        add("compensation", f"Not enough ads state pay to give a range ({pay['n_disclosed']} of {n}; "
+                            f"at least {MIN_PAY_FOR_BAND} are needed).", pay["posting_ids"])
     add("compensation", f"{percent(pay['disclosure_share'])} of relevant ads ({pay['n_disclosed']} of {n}) "
                         f"state usable employer pay.", everyone, examples=pay["posting_ids"])
 
