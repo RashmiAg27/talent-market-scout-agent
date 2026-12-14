@@ -141,7 +141,7 @@ ALIASES = {
     "Go": ["golang", "go"],
     "Communication": ["communication", "communicate", "communicating"],
     "Data Analysis": ["data analysis", "data analytics", "analytics"],
-    "C++": ["c++", "cpp"],
+    "C++": ["c++", "cpp", "c/c++"],
 }
 ALIAS_LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
 
@@ -606,7 +606,8 @@ def skill_stats(stats: dict) -> tuple[list[SkillStat], str]:
     rows = [SkillStat(name=s["skill"], count=s["count"], denominator=analysed, share=s["share"],
                       kind=s["kind"], label=f"{s['count']} of {analysed} ads")
             for s in stats["skills"]["top"]]
-    note = f"Skills seen in fewer than {MIN_SKILL_ADS} ads are hidden. Read from {analysed} ads."
+    note = (f"Skills seen in fewer than {MIN_SKILL_ADS} ads are hidden. Read from {analysed} ads; the ad "
+            f"text is a short preview, so these counts are low.")
     return rows, note
 
 
@@ -692,11 +693,14 @@ def filter_warnings(request: dict, postings: list[dict]) -> list[str]:
     return warnings
 
 
+FILLER_WORDS = {"a", "the", "is", "in", "as", "to", "assume", "assumed", "assuming", "location", "means"}
+
+
 def without_repeats(notes: list[str]) -> list[str]:
     """Drop notes that repeat an earlier one, even in slightly different words."""
     kept, seen = [], []
     for note in notes:
-        words = set(normalise(note).split())
+        words = set(normalise(note).split()) - FILLER_WORDS
         if any(len(words & other) / len(words | other) >= 0.6 for other in seen if words | other):
             continue
         kept.append(note)
@@ -704,12 +708,11 @@ def without_repeats(notes: list[str]) -> list[str]:
     return kept
 
 
-def user_stated(note: str, request: dict) -> bool:
-    """True if a model "assumption" only repeats something the user typed."""
-    topics = {"seniority": r"seniority|junior|senior|mid.level|entry.level|\blead\b",
-              "work_mode": r"remote|hybrid|on-?site|work.?mode"}
-    return any(request.get(field) and re.search(pattern, note.lower())
-               for field, pattern in topics.items())
+def filter_note(note: str) -> bool:
+    """True for a model "assumption" about seniority or work mode. The request line and the
+    warnings already say what was typed, and nothing is assumed when it was left empty."""
+    return bool(re.search(r"seniority|junior|senior|mid.level|entry.level|remote|hybrid|on-?site|work.?mode",
+                          note.lower()))
 
 
 def build_timeline(state: dict, counts: str, not_applied: list[str]) -> list[str]:

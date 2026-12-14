@@ -480,6 +480,9 @@ def test_run_notes_are_a_timeline_without_duplicates(setup):
                   handlers={b.ClarityCheck: check, b.SearchPlan: plan})
     notes = run(graph, REQUEST | {"seniority": "junior", "work_mode": "remote"})["brief"]["run_notes"]
     assert not any("junior seniority" in a.lower() or "targeting" in a.lower() for a in notes["assumptions"])
+    assert analysis.without_repeats(["Assuming Bangalore, India", "Location is Bangalore, India"]) == [
+        "Assuming Bangalore, India"]
+    assert analysis.filter_note("No specific seniority specified, defaulting to mid-level")
     assert len([a for a in notes["assumptions"] if "Bengaluru" in a]) == 1
     lines = notes["timeline"]
     assert len(lines) == len(set(lines)) and lines[0].startswith("Request: junior Data Analyst")
@@ -512,6 +515,8 @@ def test_live_clarity_prompt():
     for role, place, clear in (("Data Analyst", "Bangalore", True), ("Engineer", "Texas", False)):
         state = {"role": role, "location": place}
         assert bool(b.check_clarity(state)["pending_questions"]) is not clear, (role, place)
+    questions = b.check_clarity({"role": "Data Analyst", "location": "Texas"})["pending_questions"]
+    assert len(questions) == 1 and "domain" not in questions[0].lower()
 
 
 def test_titles_come_from_the_ads(setup):

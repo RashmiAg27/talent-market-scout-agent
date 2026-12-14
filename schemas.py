@@ -20,12 +20,15 @@ These locations are CLEAR, so never ask about them: well-known cities such as Ba
 (Bengaluru), Mumbai, Delhi, Pune, Hyderabad, London, Austin, New York, Berlin, Sydney and
 Singapore. Assume the famous one, even if a smaller town elsewhere shares the name.
 These roles are CLEAR: "Data Analyst", "Software Engineer", "Product Manager", "Nurse".
+A role with a qualifier like these is already specific: NEVER ask which domain, industry or
+specialisation it is.
 
 Examples:
 - "Data Analyst" in "Bangalore": clear, no questions.
 - "Junior software engineer" in "London": clear, no questions.
 - "Engineer" in "Texas": ask what kind of engineer and which city.
 - "Analyst" in "Mumbai": ask what kind of analyst only.
+- "Data Analyst" in "Texas": ask which city only.
 
 Do NOT ask about seniority, remote or on-site work, or currency.
 A country or state is also clear once the user has said they want the whole of it.

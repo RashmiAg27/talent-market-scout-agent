@@ -38,12 +38,12 @@ from langgraph.store.base import BaseStore
 from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
-from analysis import (MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows, agency_insight,
+from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, ad_rows, agency_insight,
                       agency_stats, brief_title, build_insights, build_timeline, competitor_rows,
                       count_skills, dedupe, demand_stats, filter_warnings, grounded, hiring_outlook,
                       key_metrics, money, normalise, pay_stats, recommended_title, salary_band,
                       salary_stats, save_run, short_date, skill_stats, stand_out_tips, title_stats,
-                      to_markdown, user_stated, without_repeats)
+                      to_markdown, filter_note, without_repeats)
 from schemas import (CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT,
                      PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck,
                      DataWindow, EmployerBatch, HiringOutlook, MarketBrief, Recommendation,
@@ -225,7 +225,7 @@ def check_clarity(state: AgentState):
         "role": check.role.strip() or state.get("role") or "",
         "location": check.location.strip() or state.get("location") or "",
         "country_guess": country,
-        "assumptions": [a for a in check.assumptions if not user_stated(a, state)],
+        "assumptions": [a for a in check.assumptions if not filter_note(a)],
     }
 
 
@@ -263,7 +263,7 @@ def plan_search(state: AgentState):
     location = plan.location.strip() or state.get("location") or ""
     country = state.get("country") or plan.country_code.lower() or state.get("country_guess", "")
 
-    assumptions = [a for a in plan.assumptions if not user_stated(a, state)]
+    assumptions = [a for a in plan.assumptions if not filter_note(a)]
     if answers:
         assumptions.append(f"After your answers, searched for '{role}' in '{location}'.")
 
@@ -510,8 +510,11 @@ def merge_analysis(state: AgentState):
                         f"without them the median is "
                         f"{money(pay['median_excluding_top_employer'], currency)}.")
     if pay["outlier_ids"]:
-        warnings.append(f"{len(pay['outlier_ids'])} ads state pay above {OUTLIER_MULTIPLE} times the "
-                        f"median; they are kept and marked in the evidence.")
+        one = len(pay["outlier_ids"]) == 1
+        warnings.append(f"{len(pay['outlier_ids'])} {'ad states' if one else 'ads state'} pay above "
+                        f"{OUTLIER_MULTIPLE} times the median; kept and marked in the evidence.")
+    if postings and pay["n_disclosed"] < MIN_PAY_FOR_BAND:
+        warnings.append(f"Do not quote a salary: only {pay['n_disclosed']} of {len(postings)} ads state pay.")
 
     # the job board's own count for the main title, latest search area: used by the outlook rule
     plan = state.get("search_plan", {})
