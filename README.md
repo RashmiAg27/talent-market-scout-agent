@@ -127,8 +127,8 @@ to a yearly amount (hourly × 2080, daily × 260, weekly × 52, monthly × 12). 
 cannot be told is excluded, not guessed. Other currencies are converted with the ECB rate from
 [Frankfurter](https://frankfurter.dev). No salary band is given from fewer than 5 salaries.
 
-**Traceability.** `--save` writes `postings.csv`, the ads behind the numbers, and each insight links
-to example ads. The model's prose is rejected if it contains a number that is not in the facts.
+**Traceability.** `--save` writes `postings.csv`, the ads behind the numbers. Each insight names and
+links example ads (company, job title, date), and every ad that states pay is listed. The model's prose is rejected if it contains a number that is not in the facts.
 
 ## Failure handling
 

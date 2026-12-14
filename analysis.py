@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from schemas import Insight
+from schemas import Insight, Source
 
 # Confidence: at n=30 a proportion is within about +/-18 points (95%), and medians and
 # quartiles stop jumping around; below n=10 a couple of ads can change the answer.
@@ -230,13 +230,16 @@ def demand_stats(postings: list[dict], now: datetime) -> dict:
 
 
 def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
-    values, ids, statuses = [], [], Counter()
+    values, ids, ads, statuses = [], [], [], Counter()
     for p in postings:
         value, status = yearly_salary(p, currency)
         statuses[status] += 1
         if value is not None:
             values.append(value * rate)
             ids.append(p["id"])
+            ads.append({"company": p.get("company") or "Employer not named", "title": p.get("title", ""),
+                        "posted": p.get("created", "")[:10], "pay": round(value * rate),
+                        "url": p.get("url", "")})
 
     n = len(values)
     if n >= 2:
@@ -253,6 +256,7 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
         "excluded_predicted": statuses["predicted"],
         "excluded_unusable": statuses["unusable"],
         "posting_ids": ids,
+        "ads": sorted(ads, key=lambda a: -a["pay"]),
     }
 
 
@@ -273,7 +277,14 @@ def percent(share: float) -> str:
     return f"{share:.0%}"
 
 
-def build_insights(stats: dict, urls: dict[str, str], widened: bool) -> list[Insight]:
+def source(posting: dict) -> Source:
+    """A readable citation: company, job title, posting date."""
+    parts = [posting.get("company") or "Employer not named", posting.get("title"),
+             posting.get("created", "")[:10]]
+    return Source(label=" · ".join(p for p in parts if p), url=posting["url"])
+
+
+def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> list[Insight]:
     demand, pay, skills = stats["demand"], stats["pay"], stats["skills"]
     common = ["search area was widened beyond the request"] if widened else []
     insights = []
@@ -282,7 +293,8 @@ def build_insights(stats: dict, urls: dict[str, str], widened: bool) -> list[Ins
         level, reason = confidence(n, common + list(weaknesses))
         insights.append(Insight(dimension=dimension, finding=finding, confidence=level,
                                 confidence_reason=reason, postings_count=n,
-                                evidence=[urls[i] for i in list(ids)[:3] if urls.get(i)]))
+                                evidence=[source(postings[i]) for i in list(ids)[:3]
+                                          if postings.get(i, {}).get("url")]))
 
     # demand
     n = demand["relevant"]
@@ -351,6 +363,12 @@ def hiring_outlook(stats: dict, days_searched: int) -> tuple[str, str]:
 
 
 # ---- writing the brief out ------------------------------------------------
+def link(label: str, url: str) -> str:
+    """A Markdown link that is safe inside a table cell."""
+    label = label.replace("|", "/").replace("[", "(").replace("]", ")")
+    return f"[{label}]({url})" if url else label
+
+
 def to_markdown(brief: dict) -> str:
     rec, outlook, notes = brief["recommendations"], brief["hiring_outlook"], brief["run_notes"]
     lines = [
@@ -363,12 +381,23 @@ def to_markdown(brief: dict) -> str:
         f"- **Salary:** {rec['salary_note']}",
         f"- **Lead with these skills:** {', '.join(rec['lead_skills']) or 'not enough data'}",
         "", "## Insights",
-        "| Finding | Confidence | Postings | Examples |", "|---|---|---|---|",
+        "| Finding | Confidence | Postings | Example ads |", "|---|---|---|---|",
     ]
     for i in brief["insights"]:
-        links = " ".join(f"[{n}]({url})" for n, url in enumerate(i["evidence"], 1))
+        links = "; ".join(link(s["label"], s["url"]) for s in i["evidence"])
         finding = i["finding"].replace("|", "/")
         lines.append(f"| {finding} | {i['confidence']} | {i['postings_count']} | {links} |")
+
+    if brief.get("top_skills"):
+        lines += ["", "## Skills in demand", "| Skill | Share of ads | Ads |", "|---|---|---|"]
+        lines += [f"| {s['skill'].replace('|', '/')} | {percent(s['share'])} | {s['count']} |"
+                  for s in brief["top_skills"]]
+
+    if brief.get("salaries"):
+        lines += ["", "## Advertised pay by company",
+                  "| Company | Job ad | Posted | Pay a year |", "|---|---|---|---|"]
+        lines += [f"| {a['company'].replace('|', '/')} | {link(a['title'], a['url'])} | {a['posted']} "
+                  f"| {money(a['pay'], brief['currency'])} |" for a in brief["salaries"]]
 
     lines += ["", "## Run notes",
               f"- Postings fetched (after removing duplicates): {notes['postings_fetched']}",

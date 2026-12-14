@@ -543,8 +543,8 @@ def write_brief(state: AgentState):
     stats, plan = state["stats"], state.get("search_plan", {})
     pay, currency = stats["pay"], stats["currency"]
     role, location = state["role"], state["location"]
-    urls = {p["id"]: p["url"] for p in state.get("postings", [])}
-    insights = build_insights(stats, urls, widened=plan.get("location_widened", False))
+    by_id = {p["id"]: p for p in state.get("postings", [])}
+    insights = build_insights(stats, by_id, widened=plan.get("location_widened", False))
     rating, reason = hiring_outlook(stats, plan.get("max_days_old", 30))
     skill_names = [s["skill"] for s in stats["skills"]["top"][:10]]
 
@@ -595,6 +595,8 @@ def write_brief(state: AgentState):
             broadening_retries=state.get("retry_count", 0),
             assumptions=list(dict.fromkeys(state.get("assumptions", []))),
             warnings=list(dict.fromkeys(state.get("warnings", []) + warnings))),
+        top_skills=stats["skills"]["top"][:10], salaries=pay["ads"],
+        currency=currency, median_pay=pay["median"],
     )
     return {"brief": brief.model_dump()}
 

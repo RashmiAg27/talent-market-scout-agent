@@ -120,13 +120,20 @@ class BriefNarrative(BaseModel):
 
 
 # ---- the final brief (filled by Python, not by the LLM) ---------------------
+class Source(BaseModel):
+    """One job ad cited as evidence."""
+
+    label: str   # company, job title and posting date
+    url: str
+
+
 class Insight(BaseModel):
     dimension: Literal["demand", "compensation", "skills"]
     finding: str
     confidence: Literal["High", "Medium", "Low"]
     confidence_reason: str
     postings_count: int
-    evidence: list[str] = Field(default_factory=list, description="Links to example postings")
+    evidence: list[Source] = Field(default_factory=list, description="Example postings")
 
 
 class SalaryBand(BaseModel):
@@ -136,6 +143,22 @@ class SalaryBand(BaseModel):
     currency: str
     period: Literal["year"] = "year"
     based_on_postings: int
+
+
+class SkillShare(BaseModel):
+    skill: str
+    count: int
+    share: float
+
+
+class PaidAd(BaseModel):
+    """One ad whose employer states pay."""
+
+    company: str
+    title: str
+    posted: str
+    pay: int    # per year, in the currency of the brief
+    url: str
 
 
 class Recommendation(BaseModel):
@@ -171,4 +194,8 @@ class MarketBrief(BaseModel):
     recommendations: Recommendation
     hiring_outlook: HiringOutlook
     run_notes: RunNotes
+    top_skills: list[SkillShare] = Field(default_factory=list)
+    salaries: list[PaidAd] = Field(default_factory=list)
+    currency: str = ""
+    median_pay: int | None = None
     data_source: str = "The Adzuna API (https://www.adzuna.co.uk)"
