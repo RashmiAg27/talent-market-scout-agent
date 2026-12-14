@@ -7,6 +7,20 @@ and recommendations, as JSON and Markdown.
 The one design rule: **the LLM reads and writes, Python does the maths.** Every number in the brief
 is computed from the fetched postings.
 
+## Screenshots
+
+A vague request ("Engineer", "Texas") pauses the graph and asks before searching:
+
+![The agent asking which kind of engineer and which city](screenshots/pause.png)
+
+The brief opens with the hiring outlook, key numbers and recommendations:
+
+![Hiring outlook, key numbers and recommendations for software engineers in Austin](screenshots/brief.png)
+
+Below them is the evidence: pay, skills and who else is hiring:
+
+![Pay chart, skills and hiring employers](screenshots/evidence.png)
+
 ## Setup
 
 Tested on Python 3.12.
