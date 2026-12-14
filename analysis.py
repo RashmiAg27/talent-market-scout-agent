@@ -19,6 +19,7 @@ MAX_PAY_RATIO = 1.8        # one level down if p75 / p25 of pay is wider than th
 MIN_PAY_SHARE = 0.20       # pay insights drop a level if fewer ads than this state pay
 MIN_SKILL_SHARE = 0.15     # skills in fewer ads than this drop a level
 MIN_SKILL_ADS = 3          # skills seen in fewer ads than this are not shown
+MIN_KNOWN_EMPLOYERS = 0.5  # say nothing about staffing agencies if most employers are "unknown"
 MIN_PAY_FOR_BAND = 5       # no median and no salary band from fewer salaries than this
 MIN_PAY_FOR_TAILS = 20     # p10 and p90 need at least this many salaries
 OUTLIER_MULTIPLE = 3       # pay above this many times the median is flagged, not dropped
@@ -313,6 +314,69 @@ def pay_stats(postings: list[dict], currency: str, rate: float = 1.0) -> dict:
     }
 
 
+# ---- the titles employers actually use ------------------------------------
+SENIORITY_WORDS = r"(?i)\b(junior|jr|senior|sr|principal|intern|trainee|entry[- ]level)\b\.?|^(lead|staff)\b"
+
+
+def clean_title(title: str) -> str:
+    """'Sr. Data Analyst II - Pune (Job ID 42)' -> 'Data Analyst'."""
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)
+    text = re.split(r"\s+[-–—]\s+|\||,|:", text)[0]
+    text = re.sub(SENIORITY_WORDS, " ", text.strip())
+    words = [w for w in text.split() if not re.search(r"\d", w) and w.upper() not in {"I", "II", "III", "IV"}]
+    return " ".join(words).strip(" -–/.") or title.strip()
+
+
+def title_stats(postings: list[dict]) -> list[dict]:
+    """The most used titles, with their share of relevant ads."""
+    ids, spellings = defaultdict(list), defaultdict(Counter)
+    for p in postings:
+        name = clean_title(p["title"])
+        ids[normalise(name)].append(p["id"])
+        spellings[normalise(name)][name] += 1
+    rows = []
+    for key, found in ids.items():
+        name = spellings[key].most_common(1)[0][0]
+        rows.append({"title": name.title() if name.isupper() and len(name) > 4 else name,
+                     "ads": len(found), "share": len(found) / len(postings), "posting_ids": found})
+    return sorted(rows, key=lambda r: (-r["ads"], r["title"].lower()))[:5]
+
+
+def recommended_title(titles: list[dict], role: str, seniority: str, relevant: int) -> tuple[str, str]:
+    """(title for the ad, the evidence for it)."""
+    title = titles[0]["title"] if titles else role
+    if seniority and seniority.lower() not in title.lower():
+        title = f"{seniority.capitalize()} {title}"
+    if not titles:
+        return title, "The requested title; there is no market data to improve on it."
+    return title, (f"{titles[0]['ads']} of {relevant} relevant ads use '{titles[0]['title']}', "
+                   f"ignoring seniority words.")
+
+
+# ---- employer type (the model labels each employer once; Python counts) ------
+def agency_stats(postings: list[dict], profiles: list[dict]) -> dict:
+    kinds = {employer_key(p["name"]): p["employer_type"] for p in profiles}
+    named = [p for p in postings if p["company"]]
+    employers = {employer_key(p["company"]) for p in named}
+    known = sum(kinds.get(e, "unknown") != "unknown" for e in employers)
+    ids = [p["id"] for p in named if kinds.get(employer_key(p["company"])) == "staffing_agency"]
+    return {"named_ads": len(named), "named_ids": [p["id"] for p in named], "agency_ads": len(ids),
+            "agency_ids": ids, "share": len(ids) / len(named) if named else 0.0,
+            "known_share": known / len(employers) if employers else 0.0, "types": kinds}
+
+
+def agency_insight(agency: dict, postings: dict[str, dict]) -> Insight | None:
+    """None when too many employers are unknown to say anything."""
+    if not agency["named_ads"] or agency["known_share"] < MIN_KNOWN_EMPLOYERS:
+        return None
+    level, reason = confidence(agency["named_ads"], ["employer type is the model's judgement"]
+                               + concentration(agency["named_ids"], postings))
+    return Insight(dimension="demand",
+                   finding=f"{agency['agency_ads']} of {agency['named_ads']} ads are from staffing agencies.",
+                   confidence=level, confidence_reason=reason, postings_count=agency["named_ads"],
+                   evidence=[source(postings[i]) for i in agency["agency_ids"][:3] if postings[i].get("url")])
+
+
 # ---- confidence, insights and outlook: fixed rules, not model judgement --
 def confidence(n: int, weaknesses: list[str] | None = None) -> tuple[str, str]:
     """Start from the number of ads behind the claim, then drop one level per weakness."""
@@ -370,11 +434,12 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
         return insights
     everyone = demand["ids"]
 
-    finding = f"{n} relevant postings were found and analysed."
-    if stats["reported_matches"]:
-        finding += (f" Adzuna reports {stats['reported_matches']:,} ads for the title "
-                    f"'{stats['primary_title']}' in this search area.")
-    add("demand", finding, everyone, examples=[])
+    add("demand", f"{n} relevant postings were found and analysed.", everyone, examples=[])
+
+    if stats.get("titles"):
+        first = stats["titles"][0]
+        add("demand", f"'{first['title']}' is the most used title: {first['ads']} of {n} ads.",
+            everyone, examples=first["posting_ids"])
 
     if demand["median_age_days"] is not None:
         add("demand", f"{percent(demand['share_last_7_days'])} of ads were posted in the last 7 days; "
@@ -418,23 +483,31 @@ def build_insights(stats: dict, postings: dict[str, dict], widened: bool) -> lis
     return insights
 
 
-def hiring_outlook(stats: dict, days_searched: int) -> tuple[str, str]:
-    """(rating, factual reason). Demand-side only: we have no data on candidate supply."""
+def hiring_outlook(stats: dict, days_searched: int, seniority: str = "") -> tuple[str, str]:
+    """(rating, one plain-English reason). Demand-side only: we have no data on candidate supply."""
     demand = stats["demand"]
     n, employers = demand["relevant"], demand["distinct_employers"]
+    if not n:
+        return "Competitive", "No relevant ads were found, so the market cannot be judged."
     if n < MEDIUM_N:
-        return "Competitive", (f"Only {n} relevant postings were found, too few to judge the market; "
+        return "Competitive", (f"Only {n} relevant ads were found, too few to judge the market; "
                                f"treat this middle rating as a placeholder.")
+    level = f"{seniority.lower()} " if seniority else ""
+    sample = (f"{employers} employers are advertising {n} relevant {level}roles, and "
+              f"{stats['pay']['n_disclosed']} of those ads show pay.")
     open_ads = stats["estimated_open_ads"]
     # With a longer date window old ads are expected, so ageing only counts within 30 days.
     ageing = days_searched <= 30 and demand["share_older_14_days"] >= AGEING_SHARE
     if open_ads >= HARD_OPEN_ADS or (ageing and open_ads >= AGEING_OPEN_ADS):
-        extra = (f" and {percent(demand['share_older_14_days'])} of ads are over 14 days old"
+        extra = (f", and {percent(demand['share_older_14_days'])} of those read are over 14 days old"
                  if ageing else "")
-        return "Hard to fill", f"About {open_ads:,} relevant ads are open{extra}."
-    if open_ads >= COMPETITIVE_OPEN_ADS or employers >= COMPETITIVE_EMPLOYERS:
-        return "Competitive", f"About {open_ads:,} relevant ads are open from {employers} employers in the sample."
-    return "Favourable", f"Demand is modest: about {open_ads:,} relevant ads from {employers} employers."
+        return "Hard to fill", (f"The job board lists about {open_ads:,} matching ads from many "
+                                f"employers{extra}.")
+    if open_ads >= COMPETITIVE_OPEN_ADS:
+        return "Competitive", f"About {open_ads:,} matching ads are listed; {sample}"
+    if employers >= COMPETITIVE_EMPLOYERS:
+        return "Competitive", sample[0].upper() + sample[1:]
+    return "Favourable", f"Demand is modest: {sample}"
 
 
 # ---- writing the brief out ------------------------------------------------

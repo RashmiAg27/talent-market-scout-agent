@@ -38,12 +38,14 @@ from langgraph.store.base import BaseStore
 from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command, Send, interrupt
 
-from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, build_insights, count_skills,
-                      dedupe, demand_stats, grounded, hiring_outlook, money, normalise, pay_stats,
-                      save_run, to_markdown)
-from schemas import (CLARITY_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT, PLAN_PROMPT,
-                     RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck, HiringOutlook,
-                     MarketBrief, Recommendation, RelevanceResult, RunNotes, SalaryBand, SearchPlan)
+from analysis import (MIN_PAY_FOR_BAND, MIN_SKILL_ADS, OUTLIER_MULTIPLE, agency_insight, agency_stats,
+                      build_insights, count_skills, dedupe, demand_stats, grounded, hiring_outlook,
+                      money, normalise, pay_stats, recommended_title, save_run, title_stats,
+                      to_markdown)
+from schemas import (CLARITY_PROMPT, EMPLOYER_PROMPT, EXTRACT_PROMPT, FETCH_PROMPT, NARRATE_PROMPT,
+                     PLAN_PROMPT, RELEVANCE_PROMPT, BatchExtraction, BriefNarrative, ClarityCheck,
+                     EmployerBatch, HiringOutlook, MarketBrief, Recommendation, RelevanceResult,
+                     RunNotes, SalaryBand, SearchPlan)
 from tools import get_rate, run_search, search_jobs
 
 # =============================================================================
@@ -511,7 +513,7 @@ def merge_analysis(state: AgentState):
         warnings.append(f"{len(pay['outlier_ids'])} ads state pay above {OUTLIER_MULTIPLE} times the "
                         f"median; they are kept and marked in the evidence.")
 
-    # "reported matches": the job board's own count for the main title, latest search area
+    # the job board's own count for the main title, latest search area: used by the outlook rule
     plan = state.get("search_plan", {})
     log = [e for e in state.get("search_log", []) if "count" in e]
     primary = (plan.get("title_variants") or [state.get("role", "")])[0]
@@ -529,7 +531,7 @@ def merge_analysis(state: AgentState):
                    "top": [r for r in count_skills(skills_by_id, required, preferred)
                            if r["count"] >= MIN_SKILL_ADS][:12]},
         "currency": currency,
-        "primary_title": primary,
+        "titles": title_stats(postings),
         "reported_matches": reported,
         "estimated_open_ads": max(round(reported * share), len(postings)),
     }
@@ -541,6 +543,21 @@ def numbers_in(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")))
 
 
+def classify_employers(postings: list[dict]) -> tuple[list[dict], list[str]]:
+    """One batched call for all the unique employers. (profiles, warnings)"""
+    employers = {}
+    for p in postings:
+        if p["company"]:
+            employers.setdefault(p["company"], p["description"][:200])
+    if not employers:
+        return [], []
+    try:
+        result = ask_model(EmployerBatch, EMPLOYER_PROMPT, json.dumps(employers, ensure_ascii=False))
+    except Exception as exc:
+        return [], [f"Employer types are not shown because the model failed ({short_error(exc)})."]
+    return [profile.model_dump() for profile in result.employers], []
+
+
 def write_narrative(facts: str, fallback: BriefNarrative) -> tuple[BriefNarrative, list[str]]:
     """Ask for the prose, and reject it if it contains a number that is not in the facts."""
     feedback = ""
@@ -549,7 +566,7 @@ def write_narrative(facts: str, fallback: BriefNarrative) -> tuple[BriefNarrativ
             narrative = ask_model(BriefNarrative, NARRATE_PROMPT, facts + feedback)
         except Exception as exc:
             return fallback, [f"Used a template summary because the model failed ({short_error(exc)})."]
-        prose = " ".join([narrative.summary, narrative.outlook_reason, narrative.title_rationale])
+        prose = " ".join([narrative.summary, *narrative.talking_points])
         invented = numbers_in(prose) - numbers_in(facts)
         if not invented:
             return narrative, []
@@ -565,8 +582,17 @@ def write_brief(state: AgentState):
     role, location = state["role"], state["location"]
     by_id = {p["id"]: p for p in state.get("postings", [])}
     insights = build_insights(stats, by_id, widened=plan.get("location_widened", False))
-    rating, reason = hiring_outlook(stats, plan.get("max_days_old", 30))
-    skill_names = [s["skill"] for s in stats["skills"]["top"][:10]]
+    profiles, warnings = classify_employers(relevant_postings(state))
+    agency = agency_stats(relevant_postings(state), profiles)
+    if found := agency_insight(agency, by_id):
+        insights.append(found)
+    seniority = state.get("seniority", "")
+    rating, reason = hiring_outlook(stats, plan.get("max_days_old", 30), seniority)
+    # skills the ads call required come first, then the most common
+    ranked = sorted(stats["skills"]["top"], key=lambda s: s["kind"] != "must_have")
+    lead = [s["skill"] for s in ranked[:5]]
+    title, title_evidence = recommended_title(stats["titles"], role, seniority,
+                                              stats["demand"]["relevant"])
 
     band, pay_note = None, "Too few ads state pay to recommend a band; check another salary source."
     if pay["n_disclosed"] >= MIN_PAY_FOR_BAND:
@@ -575,37 +601,32 @@ def write_brief(state: AgentState):
         pay_note = (f"Offer {money(band.low, currency)} to {money(band.high, currency)} a year, the "
                     f"middle 50% of {pay['n_disclosed']} ads that state pay.")
 
-    warnings = []
     if stats["demand"]["relevant"]:
         facts = json.dumps({
-            "role": role, "location": location, "seniority": state.get("seniority"),
+            "role": role, "location": location, "seniority": seniority,
             "findings": [{"finding": i.finding, "confidence": i.confidence} for i in insights],
-            "salary_advice": pay_note,
+            "job_title": title, "salary_advice": pay_note,
             "outlook_rating": rating, "outlook_evidence": reason,
-            "skills": skill_names,
+            "lead_skills": lead,
         }, ensure_ascii=False)
         template = BriefNarrative(
             summary=f"Market view for {role} in {location}. " + " ".join(i.finding for i in insights[:2]),
-            outlook_reason=reason, suggested_title=role,
-            title_rationale="Matches the requested role.", lead_skills=skill_names[:5])
-        narrative, warnings = write_narrative(facts, template)
+            talking_points=[f"Hiring outlook: {rating}. {reason}", f"Advertise the role as {title}.",
+                            pay_note, f"Lead with: {', '.join(lead) or 'not enough data on skills'}."])
+        narrative, failed = write_narrative(facts, template)
+        warnings += failed
     else:  # nothing to write about, so do not ask the model
-        narrative = BriefNarrative(
-            summary=(f"No relevant job postings were retrieved for {role} in {location}, so no "
-                     f"market conclusions can be drawn. See the run notes for what was searched."),
-            outlook_reason=reason, suggested_title=role,
-            title_rationale="The requested title; there is no market data to improve on it.",
-            lead_skills=[])
+        nothing = (f"No relevant job postings were retrieved for {role} in {location}, so no "
+                   f"market conclusions can be drawn. See the run notes for what was searched.")
+        narrative = BriefNarrative(summary=nothing, talking_points=[nothing])
 
-    lead = [s for s in narrative.lead_skills if s in skill_names][:5] or skill_names[:5]
     brief = MarketBrief(
         role=role, location=location, generated_on=date.today().isoformat(),
         summary=narrative.summary, insights=insights,
         recommendations=Recommendation(
-            job_title=narrative.suggested_title or role,
-            title_rationale=narrative.title_rationale,
+            job_title=title, title_rationale=title_evidence,
             salary_band=band, salary_note=pay_note, lead_skills=lead),
-        hiring_outlook=HiringOutlook(rating=rating, reason=narrative.outlook_reason or reason),
+        hiring_outlook=HiringOutlook(rating=rating, reason=reason),
         run_notes=RunNotes(
             questions_and_answers=state.get("clarifying_qa", []),
             searches=state.get("search_log", []),

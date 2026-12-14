@@ -74,9 +74,12 @@ def fake_llm(clear=True, handlers=None):
             return b.BatchExtraction(postings=[
                 schemas.PostingSkills(number=int(n), skills=["SQL", "sql", "Python", "Kafka"])
                 for n in json.loads(user)])
-        return b.BriefNarrative(summary="Demand is visible.", outlook_reason="Several employers are hiring.",
-                                suggested_title="Data Analyst", title_rationale="Most common title.",
-                                lead_skills=["SQL", "Invented Skill"])
+        if schema is b.EmployerBatch:
+            return b.EmployerBatch(employers=[schemas.EmployerProfile(
+                name=name, employer_type="staffing_agency" if name == "Company 0" else "direct",
+                size_band="unknown", basis="guess") for name in json.loads(user)])
+        return b.BriefNarrative(summary="Demand is visible.",
+                                talking_points=["Several employers are hiring."])
 
     return ask
 
@@ -137,7 +140,7 @@ def test_batches(setup):
     assert len(result["batch_results"]) == 6
     assert result["brief"]["run_notes"]["postings_analysed_for_skills"] == 230
     assert {r["skill"]: r["count"] for r in result["stats"]["skills"]["top"]} == {"SQL": 230, "Python": 230}
-    assert result["brief"]["recommendations"]["lead_skills"] == ["SQL"]
+    assert result["brief"]["recommendations"]["lead_skills"] == ["Python", "SQL"]
 
 
 def test_parallel_and_budgeted_tool_calls(setup):
@@ -201,8 +204,7 @@ def test_dead_model_everywhere(setup, monkeypatch):
 
 def test_invented_numbers_rejected(setup):
     def bad(user):
-        return b.BriefNarrative(summary="There are 98765 openings.", outlook_reason="Busy.",
-                                suggested_title="DA", title_rationale="Common.", lead_skills=[])
+        return b.BriefNarrative(summary="There are 98765 openings.", talking_points=["Busy."])
 
     graph = setup(Client([posting(i) for i in range(40)]), handlers={b.BriefNarrative: bad})
     assert "98765" not in run(graph)["brief"]["summary"]
@@ -374,7 +376,8 @@ def test_real_model_classes_accept_tool_and_schemas(monkeypatch):
     monkeypatch.setattr(b, "fallback_model", groq)
     assert b.agent_llm()
     for llm in (google, groq):
-        for schema in (b.ClarityCheck, b.SearchPlan, b.RelevanceResult, b.BatchExtraction, b.BriefNarrative):
+        for schema in (b.ClarityCheck, b.SearchPlan, b.RelevanceResult, b.BatchExtraction, b.BriefNarrative,
+                       b.EmployerBatch):
             assert llm.with_structured_output(schema, method="json_schema")
 
 
@@ -460,6 +463,27 @@ def test_wide_pay_spread_is_downgraded(setup):
     pay = next(i for i in brief["insights"] if i["finding"].startswith("Median advertised"))
     assert pay["confidence"] == "Medium" and "varies widely" in pay["confidence_reason"]
     assert pay["postings_count"] == 40
+
+
+def test_titles_come_from_the_ads(setup):
+    assert analysis.clean_title("Sr. Data Analyst II - Pune (Job ID 42)") == "Data Analyst"
+    rows = [posting(i, title="Junior Data Analyst" if i < 30 else "BI Analyst") for i in range(40)]
+    brief = run(setup(Client(rows)), REQUEST | {"seniority": "junior"})["brief"]
+    rec = brief["recommendations"]
+    assert rec["job_title"] == "Junior Data Analyst" and rec["title_rationale"].startswith("30 of 40")
+    assert not any("Adzuna reports" in i["finding"] for i in brief["insights"])
+    assert "junior roles" in brief["hiring_outlook"]["reason"]
+
+
+def test_agency_share_needs_known_employers():
+    rows = [posting(i, company=f"C{i}") for i in range(12)]
+    profile = lambda name, kind: {"name": name, "employer_type": kind}
+    known = analysis.agency_stats(rows, [profile(f"C{i}", "staffing_agency" if i < 3 else "direct")
+                                         for i in range(12)])
+    by_id = {p["id"]: p for p in rows}
+    found = analysis.agency_insight(known, by_id)
+    assert found.finding.startswith("3 of 12") and found.confidence == "Low"
+    assert analysis.agency_insight(analysis.agency_stats(rows, []), by_id) is None
 
 
 def test_skill_versions_merge_and_count_once():
