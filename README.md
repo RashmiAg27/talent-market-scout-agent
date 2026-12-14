@@ -55,6 +55,32 @@ python backend.py "Data Analyst" "Bangalore" --save samples/clear_data_analyst_b
 python backend.py "Engineer" "Texas" --save samples/ambiguous_engineer_texas
 ```
 
+## How to read the brief
+
+The page and the downloaded files follow the same order:
+
+1. **Hiring outlook**: the rating and the one reason behind it.
+2. **Key numbers**: each card carries a confidence level and the sample behind it.
+3. **Read before sharing**: anything that could mislead a client, such as thin pay data or a filter
+   the job search could not apply. It is hidden when there is nothing to say.
+4. **What to tell the client**: job title, salary band, lead skills, ways to stand out, and talking
+   points with a copy button.
+5. **Pay, skills, competitors, titles**: the evidence behind that advice.
+6. **All insights, ads behind the numbers, run notes**: closed by default. Every figure traces back
+   to the ads listed there.
+
+A number is only as good as its confidence level. **Low** means "do not quote this to a client
+without checking another source". Under **Ask about this brief** you can put follow-up questions;
+answers come only from that brief, and no new job searches are made.
+
+## Run the tests
+
+```bash
+pip install pytest
+python -m pytest test_agent.py          # offline: stand-in model and jobs API
+LIVE_LLM=1 python -m pytest test_agent.py -k live   # checks the clarity prompt on the real model
+```
+
 ## Deploy on Streamlit Community Cloud
 
 1. Push this repository to GitHub.
@@ -107,11 +133,19 @@ State is a `TypedDict` documented field by field under STEP 4 in [`backend.py`](
 The thresholds are at the top of [`analysis.py`](analysis.py); search limits are under STEP 2 in
 [`backend.py`](backend.py).
 
-**Confidence** starts from the number of postings behind the insight: High at 30 or more, Medium at
-10 to 29, Low under 10. At 30 a proportion is within about ±18 points (95%) and quartiles are
-reasonably stable; under 10 a couple of ads can change the answer. It drops one level for each
-weakness: under 20% of ads state pay, the middle 50% is wider than 60% of the median, a skill appears
-in under 15% of ads, or the search area had to be widened.
+**Confidence** is judged from the ads behind each claim, not from the whole search: High at 30 or
+more, Medium at 10 to 29, Low under 10. At 30 a proportion is within about ±18 points (95%) and
+quartiles are reasonably stable; under 10 a couple of ads can change the answer. It drops one level
+for each weakness:
+
+| Weakness | Why it matters |
+|---|---|
+| One employer supplies more than 30% of the sample | it is that company's view, not the market's |
+| Pay p75 is more than 1.8 times p25 | a single figure would mislead |
+| Under 20% of ads state pay | the ads that do may not be typical |
+| A skill appears in under 15% of ads | a small share of a short preview |
+| The search area was widened | the ads are not all from the place asked for |
+| Employer type | it is the model's judgement from a name and a preview |
 
 **Hiring outlook** uses demand-side signals only. *Open ads* is an estimate: Adzuna's match count for
 the main title multiplied by the share of fetched postings that were relevant.
@@ -122,13 +156,18 @@ the main title multiplied by the share of fetched postings that were relevant.
 | Competitive | 150+ open ads or 30+ employers in the sample (also the placeholder under 10 postings) |
 | Favourable | otherwise |
 
+**Pay** shows p25 to p75 and the median, with p10 and p90 in the JSON from 20 salaries. Below 5
+salaries there is no median and no band. Pay above 3 times the median is marked as an outlier, not
+removed. **Skills** seen in fewer than 3 ads are hidden.
+
 **Pay** excludes Adzuna's predicted salaries. Figures are the midpoint of each ad's range, converted
 to a yearly amount (hourly × 2080, daily × 260, weekly × 52, monthly × 12). A value whose period
 cannot be told is excluded, not guessed. Other currencies are converted with the ECB rate from
-[Frankfurter](https://frankfurter.dev). No salary band is given from fewer than 5 salaries.
+[Frankfurter](https://frankfurter.dev).
 
-**Traceability.** `--save` writes `postings.csv`, the ads behind the numbers. Each insight names and
-links example ads (company, job title, date), and every ad that states pay is listed. The model's prose is rejected if it contains a number that is not in the facts.
+**Traceability.** `--save` also writes `postings.csv`, the ads behind the numbers.
+The brief lists every relevant ad, and each insight points to example ads by id. The model's
+talking points are rejected if they contain a number that is not in the facts.
 
 ## Failure handling
 
@@ -161,7 +200,8 @@ backend.py               the LangGraph graph: models, state, nodes, routers, wir
 schemas.py               Pydantic schemas and one system prompt per LLM job
 tools.py                 the Adzuna API as a @tool, and exchange rates
 analysis.py              salary, skills, statistics, confidence, outlook, Markdown (no LLM)
-streamlit_frontend.py    web UI for the two pauses and the brief
+streamlit_frontend.py    web UI for the two pauses and the one-page brief
+test_agent.py            offline tests, plus one live prompt check
 samples/                 two saved runs
 WRITEUP.md               architecture, human-in-the-loop, failure modes, what is next
 ```

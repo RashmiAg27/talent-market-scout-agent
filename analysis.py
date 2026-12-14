@@ -404,6 +404,13 @@ def money(value: float, currency: str) -> str:
     return f"{currency} {value:,.0f}"
 
 
+def card_money(value: float, currency: str) -> str:
+    """Short enough for a number card: 'USD 169K'. Rupees are already short as '₹9.0L'."""
+    if currency != "INR" and value >= 10_000:
+        return f"{currency} {value / 1000:,.0f}K"
+    return money(value, currency)
+
+
 def percent(share: float) -> str:
     return f"{share:.0%}"
 
@@ -572,7 +579,7 @@ def key_metrics(stats: dict, postings: dict[str, dict], band: SalaryBand | None,
                          sample_note=f"{demand['distinct_employers']} employers")]
     metrics.append(KeyMetric(
         label="Median advertised pay", value=band.median if band else None,
-        display_value=money(band.median, band.currency) if band else "Not enough data",
+        display_value=card_money(band.median, band.currency) if band else "Not enough data",
         confidence=band.confidence if band else "Low", sample_note=f"{paid} ads"))
     metrics.append(KeyMetric(
         label="Ads that show pay", value=pay["disclosure_share"] if n else None,
@@ -584,7 +591,7 @@ def key_metrics(stats: dict, postings: dict[str, dict], band: SalaryBand | None,
         label="Posted in last 7 days", value=demand["share_last_7_days"] if known else None,
         display_value=percent(demand["share_last_7_days"]) if known else "No data",
         confidence=recent_level,
-        sample_note=f"median ad {demand['median_age_days']:g} days old" if known else "no dates"))
+        sample_note=f"median {demand['median_age_days']:g} days old" if known else "no dates"))
     return metrics
 
 

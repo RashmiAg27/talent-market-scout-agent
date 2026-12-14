@@ -40,9 +40,9 @@ quota is spent.
 - **Title screening** can keep a wrong role or drop an oddly worded right one.
 - **The grounding check** removes invented skills but may also drop a valid paraphrase. The number
   guard checks that figures exist in the facts, not that the sentence uses them correctly.
-- **No automated test suite ships with the repository.** The routing and edge cases were checked
-  with stand-in models and a stand-in API. That shows the control flow works, not that any given
-  model extracts well.
+- **The tests use stand-in models and a stand-in API.** They show the control flow and the maths
+  work, not that a given model extracts or judges well.
+- **Employer type is the model's judgement** from a company name and a short preview.
 
 ## What's next
 1. A labelled set of 100 ads to measure relevance and skill precision and recall per model.
